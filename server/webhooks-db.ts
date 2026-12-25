@@ -35,10 +35,13 @@ export interface WebhookRecord {
 
 export async function registerWebhook(
   organizationId: number,
-  config: WebhookConfig
+  config: WebhookConfig,
+  createdBy = 0
 ): Promise<WebhookRecord> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+
+  await assertSafeWebhookUrl(config.url);
   
   const webhookId = `wh_${crypto.randomBytes(8).toString("hex")}`;
   
@@ -51,7 +54,7 @@ export async function registerWebhook(
     events: config.events,
     isActive: config.isActive,
     retryPolicy: config.retryPolicy,
-    createdBy: 1,
+    createdBy,
   });
 
   const result = await db
@@ -133,6 +136,10 @@ export async function updateWebhook(
 ): Promise<WebhookRecord | null> {
   const db = await getDb();
   if (!db) return null;
+
+  if (updates.url) {
+    await assertSafeWebhookUrl(updates.url);
+  }
   
   await db
     .update(webhooks)
@@ -153,7 +160,8 @@ export async function deleteWebhook(webhookId: string): Promise<boolean> {
     .delete(webhooks)
     .where(eq(webhooks.webhookId, webhookId));
 
-  return true;
+  const header = Array.isArray(result) ? result[0] : result;
+  return Boolean((header as { affectedRows?: number } | undefined)?.affectedRows);
 }
 
 export function generateSignature(payload: string, secret: string): string {

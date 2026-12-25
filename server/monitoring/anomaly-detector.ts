@@ -74,7 +74,13 @@ export function startAnomalyDetector() {
     return;
   }
 
-  console.log("[AnomalyDetector] Initializing AI Anomaly Detection Daemon...");
+  // Never inject synthetic/simulated attacks into production databases unless explicitly opted in.
+  if (process.env.ENABLE_TRAFFIC_SIMULATOR !== "true") {
+    console.log("[AnomalyDetector] Traffic simulator disabled (set ENABLE_TRAFFIC_SIMULATOR=true to generate demo telemetry).");
+    return;
+  }
+
+  console.log("[AnomalyDetector] Initializing SIMULATED AI Anomaly Detection Daemon (ENABLE_TRAFFIC_SIMULATOR=true)...");
   
   // Track simulation state
   let ticksSinceLastAttack = 0;
@@ -105,16 +111,16 @@ export function startAnomalyDetector() {
       // Simulate traffic metrics
       const traffic = simulateTraffic(hasActiveAttack, activeAttackType || undefined);
 
-      // Record traffic metric in DB
+      // Record simulated traffic metric in DB (raw JSON object, not double-stringified)
       await db.createTrafficMetric({
         timestamp: new Date(),
         trafficVolume: traffic.volume.toFixed(2),
         requestRate: Math.round(traffic.rate).toString(),
-        protocolBreakdown: JSON.stringify(traffic.protocols),
+        protocolBreakdown: traffic.protocols as any,
         sourceCountry: "US",
       });
 
-      // Query Python ML Service for prediction
+      // Query Python ML Service for prediction with timeout and clean non-OK fallback
       let prediction = { anomaly: false, score: 0.0 };
       try {
         const mlPredictUrl = `${ENV.mlServiceUrl.replace(/\/$/, "")}/predict`;
@@ -129,16 +135,22 @@ export function startAnomalyDetector() {
             http_ratio: traffic.httpRatio,
             ip_entropy: traffic.ipEntropy,
           }),
+          signal: AbortSignal.timeout(5000),
         });
 
         if (mlResponse.ok) {
           prediction = await mlResponse.json();
         } else {
           console.warn("[AnomalyDetector] Python ML Service returned status:", mlResponse.status);
+          const isSpike = traffic.volume > 15.0 || traffic.rate > 800;
+          prediction = {
+            anomaly: isSpike,
+            score: isSpike ? 0.92 : 0.08,
+          };
         }
-      } catch (err) {
-        // Fallback rule-based logic if ML service is down
-        console.warn("[AnomalyDetector] Python ML Service offline, falling back to rule-based logic.");
+      } catch {
+        // Fallback rule-based logic if ML service is unreachable/timed out
+        console.warn("[AnomalyDetector] Python ML Service unreachable, falling back to rule-based logic.");
         const isSpike = traffic.volume > 15.0 || traffic.rate > 800;
         prediction = {
           anomaly: isSpike,
@@ -151,8 +163,9 @@ export function startAnomalyDetector() {
         timestamp: new Date().toISOString(),
         trafficVolume: parseFloat(traffic.volume.toFixed(2)),
         requestRate: Math.round(traffic.rate),
-        protocolBreakdown: JSON.stringify(traffic.protocols),
+        protocolBreakdown: traffic.protocols,
         sourceCountry: "US",
+        simulated: true,
       });
 
       // Handle anomaly classification

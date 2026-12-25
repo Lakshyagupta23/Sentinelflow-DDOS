@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Search, Download, Filter, Clock, User, FileText } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Spinner } from "@/components/ui/spinner";
+import { exportToCSV } from "@/lib/export";
 import { useState } from "react";
 
 export default function AuditLogs() {
@@ -30,27 +31,15 @@ export default function AuditLogs() {
   };
 
   const handleExportLogs = () => {
-    const csv = [
-      ["Timestamp", "User", "Action", "Resource Type", "Resource ID", "Details"].join(","),
-      ...filteredLogs.map((log: any) =>
-        [
-          new Date(log.createdAt).toLocaleString(),
-          log.userId || "System",
-          log.action,
-          log.resourceType,
-          log.resourceId || "-",
-          log.details ? JSON.stringify(log.details) : "-",
-        ].join(",")
-      ),
-    ].join("\n");
-
-    const element = document.createElement("a");
-    element.setAttribute("href", "data:text/csv;charset=utf-8," + encodeURIComponent(csv));
-    element.setAttribute("download", `audit-logs-${new Date().toISOString().split("T")[0]}.csv`);
-    element.style.display = "none";
-    document.body.appendChild(element);
-    element.click();
-    document.body.removeChild(element);
+    const rows = filteredLogs.map((log: any) => ({
+      timestamp: new Date(log.createdAt).toLocaleString(),
+      user: log.userId || "System",
+      action: log.action,
+      resourceType: log.resourceType,
+      resourceId: log.resourceId || "-",
+      details: log.details ? JSON.stringify(log.details) : "-",
+    }));
+    exportToCSV(rows, `audit-logs-${new Date().toISOString().split("T")[0]}`);
   };
 
   return (

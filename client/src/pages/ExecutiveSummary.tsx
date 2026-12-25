@@ -11,7 +11,7 @@ const COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e"];
 
 export default function ExecutiveSummary() {
   const attacksQuery = trpc.attacks.list.useQuery({ limit: 100 });
-  const statsQuery = trpc.attacks.statistics.useQuery({ days: 30 });
+  const totalAttacks = attacksQuery.data?.length || 0;
 
   const attackData = attacksQuery.data?.map((a: any) => ({
     date: new Date(a.startTime).toLocaleDateString(),
@@ -55,8 +55,8 @@ export default function ExecutiveSummary() {
 DDoS DETECTION PLATFORM - EXECUTIVE SUMMARY REPORT
 Generated: ${new Date().toLocaleString()}
 
-=== ATTACK STATISTICS (Last 30 Days) ===
-Total Attacks: ${attacksQuery.data?.length || 0}
+=== ATTACK STATISTICS (Recent up to 100) ===
+Total Attacks: ${totalAttacks}
 Resolved: ${resolvedCount}
 Mitigated: ${mitigatedCount}
 Ongoing: ${ongoingCount}
@@ -75,8 +75,8 @@ By Type:
 
 === PERFORMANCE METRICS ===
 Average Resolution Time: ${avgResolutionTime.toFixed(2)} minutes
-System Uptime: 99.99%
-Detection Accuracy: 98.5%
+System Uptime: Not monitored by this deployment
+Detection Accuracy: Not measured (no ground-truth labels)
 
 === RECOMMENDATIONS ===
 1. Increase rate limiting thresholds for high-traffic endpoints
@@ -119,8 +119,8 @@ Detection Accuracy: 98.5%
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold">{attacksQuery.data?.length || 0}</div>
-              <p className="text-xs text-muted-foreground mt-1">Last 30 days</p>
+              <div className="text-3xl font-bold">{totalAttacks}</div>
+              <p className="text-xs text-muted-foreground mt-1">Recent records (max 100)</p>
             </CardContent>
           </Card>
 
@@ -154,12 +154,14 @@ Detection Accuracy: 98.5%
             <CardHeader className="pb-3">
               <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
                 <TrendingUp className="w-4 h-4" />
-                System Uptime
+                Mitigated Share
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold text-green-600">99.99%</div>
-              <p className="text-xs text-muted-foreground mt-1">Protected infrastructure</p>
+              <div className="text-3xl font-bold text-green-600">
+                {totalAttacks > 0 ? `${(((resolvedCount + mitigatedCount) / totalAttacks) * 100).toFixed(1)}%` : "N/A"}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">Resolved + mitigated of loaded</p>
             </CardContent>
           </Card>
         </div>
@@ -283,8 +285,8 @@ Detection Accuracy: 98.5%
         {/* Recommendations */}
         <Card className="card-elevated">
           <CardHeader>
-            <CardTitle>Strategic Recommendations</CardTitle>
-            <CardDescription>Based on threat analysis and historical data</CardDescription>
+            <CardTitle>General Best-Practice Checklist</CardTitle>
+            <CardDescription>Static recommendations (not automatically derived from live metrics)</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-3">

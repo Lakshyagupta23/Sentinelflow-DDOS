@@ -77,13 +77,13 @@ export default function OrganizationsManagement() {
       toast.error("Please enter an email address");
       return;
     }
-    toast.success(`Invitation sent to ${newMemberEmail}`);
+    toast.info(`Preview only: invite for ${newMemberEmail} is not persisted to the backend.`);
     setNewMemberEmail("");
   };
 
   const handleDeleteOrganization = (id: number) => {
     setOrganizations(organizations.filter((org) => org.id !== id));
-    toast.success("Organization deleted");
+    toast.info("Preview only: organization removal is not persisted to the backend.");
     setSelectedOrg(null);
   };
 
@@ -93,7 +93,7 @@ export default function OrganizationsManagement() {
         {/* Header */}
         <div className="animate-fade-in-up border-l-2 border-[#c5a880] pl-4">
           <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Organizations Directory</h1>
-          <p className="text-xs text-muted-foreground font-mono">Manage multi-tenant operational security workspaces and team rosters</p>
+          <p className="text-xs text-muted-foreground font-mono">Preview directory (sample workspaces; changes are local to this session)</p>
         </div>
 
         {/* Action Button */}

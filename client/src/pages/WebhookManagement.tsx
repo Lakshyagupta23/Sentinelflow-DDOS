@@ -170,7 +170,10 @@ export function WebhookManagement() {
                         min="0"
                         max="10"
                         value={formData.maxRetries}
-                        onChange={(e) => setFormData({ ...formData, maxRetries: parseInt(e.target.value) })}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          setFormData({ ...formData, maxRetries: Number.isFinite(parsed) ? parsed : 0 });
+                        }}
                         className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 font-mono text-xs focus-visible:ring-1 focus-visible:ring-[#c5a880]"
                       />
                     </div>
@@ -222,14 +225,14 @@ export function WebhookManagement() {
             )}
             <div className="grid gap-4">
               {webhooks.map((webhook) => (
-                <Card key={webhook.webhookId} className={`glass-card rounded-none border ${bulkActions.isSelected(webhook.webhookId) ? "border-[#c5a880]" : "border-[#c5a880]/15"}`}>
+                <Card key={webhook.webhookId} className={`glass-card rounded-none border ${bulkActions.isSelected(webhook.id) ? "border-[#c5a880]" : "border-[#c5a880]/15"}`}>
                   <CardHeader className="pb-3 border-b border-[#c5a880]/10">
                     <div className="flex items-start justify-between">
                       <div className="flex items-start gap-3 flex-1">
                         <input
                           type="checkbox"
-                          checked={bulkActions.isSelected(webhook.webhookId)}
-                          onChange={() => bulkActions.toggleSelect(webhook.webhookId)}
+                          checked={bulkActions.isSelected(webhook.id)}
+                          onChange={() => bulkActions.toggleSelect(webhook.id)}
                           className="mt-1.5 cursor-pointer w-4 h-4 accent-[#c5a880] border-[#c5a880]/30 rounded-none bg-[#13151a]"
                         />
                         <div className="flex-1">

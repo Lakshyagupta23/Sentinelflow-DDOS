@@ -240,13 +240,34 @@ export async function executePlaybook(
  * Evaluate action condition
  */
 function evaluateActionCondition(condition: string, data: Record<string, any>): boolean {
-  try {
-    // Simple evaluation of conditions like "severity > high"
-    // In production, use a proper expression evaluator
-    const func = new Function("data", `return ${condition.replace(/severity|priority|level/g, "data.severity")}`);
-    return func(data);
-  } catch {
-    return true; // If condition is invalid, execute action
+  const severityRank: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+  const match = condition.trim().match(/^(severity|priority|level)\s*(===|==|!==|!=|>=|<=|>|<)\s*['"]?([a-zA-Z0-9_]+)['"]?$/i);
+  if (!match) return false;
+  const [, , op, targetRaw] = match;
+  const actualRaw = String(data.severity ?? data.priority ?? data.level ?? "").toLowerCase();
+  const targetLower = targetRaw.toLowerCase();
+  const actualRank = severityRank[actualRaw];
+  const targetRank = severityRank[targetLower];
+  const actual = actualRank !== undefined && targetRank !== undefined ? actualRank : actualRaw;
+  const target = actualRank !== undefined && targetRank !== undefined ? targetRank : targetLower;
+
+  switch (op) {
+    case "===":
+    case "==":
+      return actual === target;
+    case "!==":
+    case "!=":
+      return actual !== target;
+    case ">":
+      return actual > target;
+    case ">=":
+      return actual >= target;
+    case "<":
+      return actual < target;
+    case "<=":
+      return actual <= target;
+    default:
+      return false;
   }
 }
 

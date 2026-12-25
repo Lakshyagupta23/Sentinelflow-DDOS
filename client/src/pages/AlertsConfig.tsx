@@ -49,6 +49,21 @@ export default function AlertsConfig() {
 
   const bulkActions = useBulkActions(configsQuery.data || []);
 
+  const recentAlertsQuery = trpc.alerts.list.useQuery({ limit: 10 });
+
+  const parseChannels = (raw: unknown): string[] => {
+    if (Array.isArray(raw)) return raw.map(String);
+    if (typeof raw === "string") {
+      try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
   const handleExportCSV = () => {
     if (!configsQuery.data || configsQuery.data.length === 0) {
       error("No alert configurations to export");
@@ -57,7 +72,7 @@ export default function AlertsConfig() {
     const data = configsQuery.data.map((config: any) => ({
       eventType: config.eventType,
       threshold: config.threshold,
-      channels: JSON.parse(config.notificationChannels).join(", "),
+      channels: parseChannels(config.notificationChannels).join(", "),
       enabled: config.isEnabled ? "Yes" : "No",
     }));
     exportToCSV(data, "alert-configs");
@@ -191,9 +206,7 @@ export default function AlertsConfig() {
                           size="sm"
                           variant="destructive"
                           onClick={() => {
-                            bulkActions.getSelectedItems().forEach(() => {
-                              success("Alert configuration deleted");
-                            });
+                            error("Deleting alert configurations is not wired to a backend endpoint yet.");
                             bulkActions.deselectAll();
                           }}
                         >
@@ -205,7 +218,7 @@ export default function AlertsConfig() {
                 )}
                 <div className="space-y-3">
                   {configsQuery.data.map((config: any) => {
-                    const channels = JSON.parse(config.notificationChannels);
+                    const configChannels = parseChannels(config.notificationChannels);
                     const alertType = alertTypes.find((t) => t.value === config.eventType);
                     return (
                       <div key={config.id} className={`flex items-center justify-between p-4 border border-border rounded-lg hover:bg-muted/50 transition-colors ${bulkActions.isSelected(config.id) ? "border-accent" : ""}`}>
@@ -224,26 +237,21 @@ export default function AlertsConfig() {
                             <div className="flex items-center gap-4 mt-2">
                               <p className="text-xs text-muted-foreground">Threshold: {config.threshold}</p>
                               <div className="flex gap-2">
-                                {channels.map((channel: string) => {
-                                  const ch = channels.find((c: any) => c.id === channel);
-                                  return (
-                                    <Badge key={channel} variant="outline">
-                                      {channel}
-                                    </Badge>
-                                  );
-                                })}
+                                {configChannels.map((channel: string) => (
+                                  <Badge key={channel} variant="outline">
+                                    {channel}
+                                  </Badge>
+                                ))}
                               </div>
                             </div>
                           </div>
                         </div>
                         <div className="flex items-center gap-3">
-                          <Switch checked={config.isEnabled} />
+                          <Switch checked={Boolean(config.isEnabled)} disabled title="Toggle API not yet wired" />
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => {
-                              success("Alert configuration deleted");
-                            }}
+                            onClick={() => error("Deleting alert configurations is not wired to a backend endpoint yet.")}
                           >
                             <Trash2 className="w-4 h-4" />
                           </Button>
@@ -286,7 +294,8 @@ export default function AlertsConfig() {
                     <option>Daily</option>
                   </select>
                 </div>
-                <Button>Save Email Settings</Button>
+                <Button disabled>Save Email Settings (Not Configured)</Button>
+                <p className="text-xs text-muted-foreground">Direct SMTP delivery is not configured on this server. Configure webhooks under /webhooks or OWNER_WEBHOOK_URL.</p>
               </CardContent>
             </Card>
           </TabsContent>
@@ -306,7 +315,8 @@ export default function AlertsConfig() {
                   <Label>Channel</Label>
                   <Input placeholder="#security-alerts" className="mt-2" />
                 </div>
-                <Button>Connect Slack</Button>
+                <Button disabled>Connect Slack (Not Configured)</Button>
+                <p className="text-xs text-muted-foreground">Use Webhooks management (/webhooks) to deliver signed alert payloads.</p>
               </CardContent>
             </Card>
           </TabsContent>
@@ -326,7 +336,7 @@ export default function AlertsConfig() {
                   <Label>Authentication Token (Optional)</Label>
                   <Input type="password" placeholder="Bearer token" className="mt-2" />
                 </div>
-                <Button>Test Webhook</Button>
+                <Button disabled>Test Webhook (Use /webhooks)</Button>
               </CardContent>
             </Card>
           </TabsContent>
@@ -339,21 +349,25 @@ export default function AlertsConfig() {
             <CardDescription>Last 10 triggered alerts</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="space-y-3">
-              {[
-                { type: "Attack Detected", severity: "critical", time: "2 minutes ago" },
-                { type: "Traffic Spike", severity: "high", time: "15 minutes ago" },
-                { type: "Threshold Exceeded", severity: "medium", time: "1 hour ago" },
-              ].map((alert, idx) => (
-                <div key={idx} className="flex items-center justify-between p-3 border border-border rounded-lg">
-                  <div>
-                    <p className="font-medium text-sm">{alert.type}</p>
-                    <p className="text-xs text-muted-foreground">{alert.time}</p>
+            {recentAlertsQuery.isLoading ? (
+              <div className="flex justify-center py-6"><Spinner /></div>
+            ) : recentAlertsQuery.data && recentAlertsQuery.data.length > 0 ? (
+              <div className="space-y-3">
+                {recentAlertsQuery.data.map((alert: any) => (
+                  <div key={alert.id} className="flex items-center justify-between gap-3 p-3 border border-border rounded-lg">
+                    <div>
+                      <p className="font-medium text-sm">{alert.message || alert.type}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {alert.createdAt ? new Date(alert.createdAt).toLocaleString() : "Unknown time"}
+                      </p>
+                    </div>
+                    <Badge className={`badge-${alert.severity}`}>{alert.severity}</Badge>
                   </div>
-                  <Badge className={`badge-${alert.severity}`}>{alert.severity}</Badge>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center text-muted-foreground py-6 text-sm">No alerts recorded yet.</div>
+            )}
           </CardContent>
         </Card>
       </div>

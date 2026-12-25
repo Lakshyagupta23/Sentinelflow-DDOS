@@ -81,9 +81,7 @@ export default function PlaybooksManagement() {
   const [isCreating, setIsCreating] = useState(false);
 
   const handleExecutePlaybook = (playbookName: string) => {
-    toast.success(`Executing playbook: ${playbookName}`, {
-      description: "Mitigation steps are being executed...",
-    });
+    toast.info(`Preview only: ${playbookName} uses sample templates. Use Playbook Builder to test configured playbooks.`);
   };
 
   const getStatusIcon = (status: string) => {
@@ -105,7 +103,7 @@ export default function PlaybooksManagement() {
         {/* Header */}
         <div className="animate-fade-in-up border-l-2 border-[#c5a880] pl-4">
           <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Response Playbooks</h1>
-          <p className="text-xs text-muted-foreground font-mono">Deploy modular automation steps for active threat vectors</p>
+          <p className="text-xs text-muted-foreground font-mono">Template preview catalog (sample data; use /playbook-builder for saved automations)</p>
         </div>
 
         {/* Action Buttons */}

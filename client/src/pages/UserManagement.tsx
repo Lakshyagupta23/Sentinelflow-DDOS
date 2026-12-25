@@ -79,12 +79,12 @@ export default function UserManagement() {
     return matchesSearch && matchesRole;
   });
 
-  const handleDeleteUser = (userId: number) => {
-    toast.success(`User deleted successfully`);
+  const handleDeleteUser = (_userId: number) => {
+    toast.info("Preview only: user management API is not wired yet.");
   };
 
-  const handleRoleChange = (userId: number, newRole: string) => {
-    toast.success(`User role updated to ${roleLabels[newRole]}`);
+  const handleRoleChange = (_userId: number, newRole: string) => {
+    toast.info(`Preview only: role change to ${roleLabels[newRole]} is not persisted.`);
   };
 
   // Only admins can manage users

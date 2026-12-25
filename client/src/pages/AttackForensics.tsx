@@ -157,8 +157,8 @@ export default function AttackForensics() {
                             <Server className="w-5 h-5 text-white" />
                           </div>
                           <div>
-                            <p className="font-semibold text-foreground">{ip.ip}</p>
-                            <p className="text-sm text-muted-foreground">{ip.country || "Unknown"}</p>
+                            <p className="font-semibold text-foreground">{ip.value || ip.ip || "Unknown IP"}</p>
+                            <p className="text-sm text-muted-foreground">{ip.country || ip.vectorType || "source_ip"}</p>
                           </div>
                         </div>
                         <Badge className="bg-red-100 text-red-900 border-red-300">{ip.count} attacks</Badge>
@@ -193,8 +193,8 @@ export default function AttackForensics() {
                             <Globe className="w-5 h-5 text-white" />
                           </div>
                           <div className="min-w-0">
-                            <p className="font-semibold text-foreground truncate">{url.url}</p>
-                            <p className="text-sm text-muted-foreground">{url.method || "GET"}</p>
+                            <p className="font-semibold text-foreground truncate">{url.value || url.url || "Unknown URL"}</p>
+                            <p className="text-sm text-muted-foreground">{url.method || url.vectorType || "target_url"}</p>
                           </div>
                         </div>
                         <Badge className="bg-orange-100 text-orange-900 border-orange-300 flex-shrink-0">{url.count} hits</Badge>
@@ -229,8 +229,8 @@ export default function AttackForensics() {
                             <MapPin className="w-5 h-5 text-white" />
                           </div>
                           <div>
-                            <p className="font-semibold text-foreground">{country.country}</p>
-                            <p className="text-sm text-muted-foreground">{country.region || "Unknown region"}</p>
+                            <p className="font-semibold text-foreground">{country.value || country.country || "Unknown"}</p>
+                            <p className="text-sm text-muted-foreground">{country.region || country.vectorType || "country"}</p>
                           </div>
                         </div>
                         <Badge className="bg-green-100 text-green-900 border-green-300">{country.count} attacks</Badge>

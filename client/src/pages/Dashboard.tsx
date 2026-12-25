@@ -28,11 +28,11 @@ export default function Dashboard() {
     );
   }
 
-  const trafficData = trafficQuery.data?.map((m: any) => ({
+  const trafficData = (trafficQuery.data ?? []).slice().reverse().map((m: any) => ({
     time: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     volume: parseFloat(String(m.trafficVolume || 0)),
     rate: parseFloat(String(m.requestRate || 0)),
-  })) || [];
+  }));
 
   let parsedProtocol: Record<string, any> = {};
   const rawProtocol = trafficQuery.data?.[0]?.protocolBreakdown;
@@ -61,34 +61,40 @@ export default function Dashboard() {
     value: count,
   }));
 
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const mitigatedToday = attacksQuery.data?.filter((a: any) => {
+    if (a.status !== "mitigated" && a.status !== "resolved") return false;
+    const ts = new Date(a.updatedAt ?? a.endTime ?? a.startTime);
+    return !Number.isNaN(ts.getTime()) && ts >= startOfToday;
+  }).length || 0;
+
   const metrics = [
     {
       title: "Active Attacks",
       value: attacksQuery.data?.filter((a: any) => a.status === "ongoing").length || 0,
       icon: AlertCircle,
       bgClass: "border-[#e05a5a]/30 text-[#e05a5a] bg-[#e05a5a]/5",
-      trend: "+12%",
     },
     {
       title: "Mitigated Today",
-      value: attacksQuery.data?.filter((a: any) => a.status === "mitigated").length || 0,
+      value: mitigatedToday,
       icon: Shield,
       bgClass: "border-[#8a9a86]/30 text-[#8a9a86] bg-[#8a9a86]/5",
-      trend: "+8%",
     },
     {
       title: "Traffic Volume",
-      value: `${Math.round(parseFloat(String(trafficQuery.data?.[0]?.trafficVolume ?? attacksQuery.data?.[0]?.peakTraffic ?? 0)))} Gbps`,
+      value: trafficQuery.data?.[0]?.trafficVolume != null
+        ? `${parseFloat(String(trafficQuery.data[0].trafficVolume)).toFixed(1)} Gbps`
+        : "No data",
       icon: TrendingUp,
       bgClass: "border-[#c5a880]/30 text-[#c5a880] bg-[#c5a880]/5",
-      trend: "-5%",
     },
     {
       title: "Alerts Pending",
       value: alertsQuery.data?.length || 0,
       icon: Zap,
       bgClass: "border-[#d9c06c]/30 text-[#d9c06c] bg-[#d9c06c]/5",
-      trend: "+3%",
     },
   ];
 
@@ -115,9 +121,6 @@ export default function Dashboard() {
                   <div className={`w-10 h-10 border flex items-center justify-center transition-transform duration-300 ${metric.bgClass}`}>
                     <Icon className="w-5 h-5" />
                   </div>
-                  <Badge className="bg-[#1b1e24] text-[#c5a880] border border-[#c5a880]/20 rounded-none font-mono text-[9px]">
-                    {metric.trend}
-                  </Badge>
                 </div>
                 <h3 className="text-xs font-mono text-muted-foreground uppercase tracking-wider mb-1">{metric.title}</h3>
                 <p className="text-2xl font-bold font-serif text-[#e2e8f0]">{metric.value}</p>
@@ -147,7 +150,7 @@ export default function Dashboard() {
             <Card className="glass-card rounded-none">
               <CardHeader className="border-b border-[#c5a880]/10 pb-4">
                 <CardTitle className="text-[#c5a880] font-serif text-sm tracking-wider uppercase">Traffic Volume & Request Rate</CardTitle>
-                <CardDescription className="text-muted-foreground text-[10px] uppercase font-mono">Last 60 minutes of network activity</CardDescription>
+                <CardDescription className="text-muted-foreground text-[10px] uppercase font-mono">Recent network activity (up to 60 samples)</CardDescription>
               </CardHeader>
               <CardContent className="pt-6">
                 {trafficQuery.isLoading ? (

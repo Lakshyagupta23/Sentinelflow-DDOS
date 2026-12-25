@@ -46,21 +46,32 @@ def _require_api_key(authorization: str | None, x_api_key: str | None):
 def load_or_train_model():
     global model
     with _model_lock:
-        if not os.path.exists(MODEL_PATH):
-            logger.info("Model file not found; generating baseline model.")
-            try:
-                train_model()
-            except Exception:
-                logger.exception("Error training baseline model")
-                return False
-
         if os.path.exists(MODEL_PATH):
             try:
                 model = joblib.load(MODEL_PATH)
                 logger.info("ML model loaded successfully.")
                 return True
             except Exception:
-                logger.exception("Error loading model")
+                logger.exception("Existing model could not be loaded (version skew or corruption); retraining baseline model.")
+                try:
+                    os.remove(MODEL_PATH)
+                except OSError:
+                    pass
+
+        logger.info("Generating baseline Isolation Forest model (synthetic baseline data).")
+        try:
+            train_model()
+        except Exception:
+            logger.exception("Error training baseline model")
+            return False
+
+        if os.path.exists(MODEL_PATH):
+            try:
+                model = joblib.load(MODEL_PATH)
+                logger.info("ML baseline model retrained and loaded successfully.")
+                return True
+            except Exception:
+                logger.exception("Error loading retrained model")
                 return False
         return False
 

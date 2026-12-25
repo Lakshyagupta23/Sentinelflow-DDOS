@@ -1,4 +1,4 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { getDb } from "./db";
 import { organizations, organizationMembers, playbooks, playbookExecutions, users, attacks, trafficMetrics, alerts } from "../drizzle/schema";
 import { nanoid } from "nanoid";
@@ -16,7 +16,7 @@ export async function createOrganization(input: {
   if (!db) throw new Error("Database not available");
 
   const orgId = `org_${nanoid(12)}`;
-  await db.insert(organizations).values({
+  const [inserted] = await db.insert(organizations).values({
     orgId,
     name: input.name,
     description: input.description,
@@ -24,6 +24,15 @@ export async function createOrganization(input: {
     logo: input.logo,
     website: input.website,
   });
+
+  const newOrgNumericId = (inserted as { insertId?: number })?.insertId;
+  if (newOrgNumericId) {
+    await db.insert(organizationMembers).values({
+      organizationId: Number(newOrgNumericId),
+      userId: input.ownerId,
+      role: "owner",
+    });
+  }
 
   return { orgId, ...input };
 }
@@ -46,8 +55,19 @@ export async function getUserOrganizations(userId: number) {
   if (!db) throw new Error("Database not available");
 
   return await db
-    .select()
+    .select({
+      id: organizations.id,
+      orgId: organizations.orgId,
+      name: organizations.name,
+      description: organizations.description,
+      ownerId: organizations.ownerId,
+      logo: organizations.logo,
+      website: organizations.website,
+      role: organizationMembers.role,
+      createdAt: organizations.createdAt,
+    })
     .from(organizationMembers)
+    .innerJoin(organizations, eq(organizationMembers.organizationId, organizations.id))
     .where(eq(organizationMembers.userId, userId));
 }
 
@@ -87,7 +107,7 @@ export async function createPlaybook(input: {
     name: input.name,
     description: input.description,
     attackType: input.attackType,
-    steps: JSON.stringify(input.steps),
+    steps: input.steps as any,
     createdBy: input.createdBy,
   });
 
@@ -140,7 +160,7 @@ export async function executePlaybook(input: {
     executedBy: input.executedBy,
     status: "in_progress",
     startTime: now,
-    result: JSON.stringify({ steps: [], status: "in_progress" }),
+    result: { steps: [], status: "in_progress" } as any,
   });
 
   return { executionId, status: "in_progress", startTime: now };
@@ -167,7 +187,7 @@ export async function completePlaybookExecution(input: {
     .update(playbookExecutions)
     .set({
       status: input.status,
-      result: JSON.stringify(input.result),
+      result: input.result as any,
       endTime,
     })
     .where(eq(playbookExecutions.executionId, input.executionId));
@@ -183,7 +203,7 @@ export async function getPlaybookExecutionHistory(playbookId: number, limit = 10
     .select()
     .from(playbookExecutions)
     .where(eq(playbookExecutions.playbookId, playbookId))
-    .orderBy((t) => t.createdAt)
+    .orderBy(desc(playbookExecutions.createdAt))
     .limit(limit);
 }
 
@@ -300,7 +320,7 @@ export async function getRecentAttacks(limit = 10) {
   return await db
     .select()
     .from(attacks)
-    .orderBy((t) => t.createdAt)
+    .orderBy(desc(attacks.createdAt))
     .limit(limit);
 }
 
@@ -311,7 +331,7 @@ export async function getRecentTrafficMetrics(limit = 50) {
   return await db
     .select()
     .from(trafficMetrics)
-    .orderBy((t) => t.timestamp)
+    .orderBy(desc(trafficMetrics.timestamp))
     .limit(limit);
 }
 
@@ -322,6 +342,6 @@ export async function getRecentAlerts(limit = 20) {
   return await db
     .select()
     .from(alerts)
-    .orderBy((t) => t.createdAt)
+    .orderBy(desc(alerts.createdAt))
     .limit(limit);
 }

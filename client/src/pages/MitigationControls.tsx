@@ -33,11 +33,13 @@ export default function MitigationControls() {
     }
 
     try {
+      const parsedThreshold = formData.threshold ? parseInt(formData.threshold, 10) : undefined;
+      const parsedDuration = formData.duration ? parseInt(formData.duration, 10) : undefined;
       await createRuleMutation.mutateAsync({
         type: formData.type,
         target: formData.target,
-        threshold: formData.threshold ? parseInt(formData.threshold) : undefined,
-        duration: formData.duration ? parseInt(formData.duration) : undefined,
+        threshold: parsedThreshold !== undefined && Number.isFinite(parsedThreshold) ? parsedThreshold : undefined,
+        duration: parsedDuration !== undefined && Number.isFinite(parsedDuration) ? parsedDuration : undefined,
       });
       success("Mitigation rule created successfully");
       setFormData({ type: "ip_block", target: "", threshold: "", duration: "" });
@@ -83,7 +85,12 @@ export default function MitigationControls() {
       <div className="flex items-center gap-3">
         <Badge className="border-[#c5a880]/30 text-[#c5a880] bg-[#c5a880]/5 rounded-none font-mono text-[8px] uppercase">{rule.isActive ? "Active" : "Inactive"}</Badge>
         <Switch checked={rule.isActive} onCheckedChange={() => handleToggleRule(rule.ruleId, rule.isActive)} className="data-[state=checked]:bg-[#c5a880]" />
-        <Button size="sm" variant="ghost" className="text-[#e05a5a] hover:bg-[#e05a5a]/5 rounded-none">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => error("Rule deletion endpoint is not configured yet. Toggle the switch to disable instead.")}
+          className="text-[#e05a5a] hover:bg-[#e05a5a]/5 rounded-none"
+        >
           <Trash2 className="w-4 h-4" />
         </Button>
       </div>

@@ -130,7 +130,7 @@ export const appRouter = router({
           timestamp: new Date(),
           trafficVolume: input.trafficVolume.toString() as any,
           requestRate: input.requestRate.toString() as any,
-          protocolBreakdown: JSON.stringify(input.protocolBreakdown),
+          protocolBreakdown: input.protocolBreakdown as any,
           sourceCountry: input.sourceCountry,
         });
 
@@ -268,8 +268,8 @@ export const appRouter = router({
 
   // ============ Audit Logs Router ============
   auditLogs: router({
-    list: protectedProcedure
-      .input(z.object({ limit: z.number().default(50) }).optional())
+    list: adminProcedure
+      .input(z.object({ limit: z.number().min(1).max(500).default(50) }).optional())
       .query(async ({ input }) => {
         return await db.getRecentAuditLogs(input?.limit ?? 50);
       }),
@@ -511,30 +511,36 @@ export const appRouter = router({
         }));
       }),
 
-    register: protectedProcedure
+    register: adminProcedure
       .input(z.object({
         organizationId: z.number(),
         url: z.string().url(),
-        secret: z.string(),
+        secret: z.string().min(8),
         events: z.array(z.string()),
         retryPolicy: z.object({
-          maxRetries: z.number(),
-          retryDelayMs: z.number(),
-          backoffMultiplier: z.number(),
+          maxRetries: z.number().min(0).max(10),
+          retryDelayMs: z.number().min(100).max(60000),
+          backoffMultiplier: z.number().min(1).max(5),
         }),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         const webhooksDb = await import("./webhooks-db");
-        return await webhooksDb.registerWebhook(input.organizationId, {
-          url: input.url,
-          secret: input.secret,
-          events: input.events,
-          isActive: true,
-          retryPolicy: input.retryPolicy,
-        });
+        const created = await webhooksDb.registerWebhook(
+          input.organizationId,
+          {
+            url: input.url,
+            secret: input.secret,
+            events: input.events,
+            isActive: true,
+            retryPolicy: input.retryPolicy,
+          },
+          ctx.user.id
+        );
+        const { secret: _secret, ...safe } = created;
+        return { ...safe, secretConfigured: Boolean(_secret) };
       }),
 
-    delete: protectedProcedure
+    delete: adminProcedure
       .input(z.object({ webhookId: z.string() }))
       .mutation(async ({ input }) => {
         const webhooksDb = await import("./webhooks-db");

@@ -71,7 +71,7 @@ export default function AnalyticsDashboard() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Metrics Analytics</h1>
-              <p className="text-xs text-muted-foreground font-mono">DDoS attack trends, mitigation effectiveness, and operations analysis</p>
+              <p className="text-xs text-muted-foreground font-mono">Sample analytics preview (static benchmark dataset; live DB metrics are on Dashboard and Executive Summary)</p>
             </div>
             <div className="flex items-center gap-3">
               <Select value={timeRange} onValueChange={(v) => setTimeRange(v as TimeRange)}>

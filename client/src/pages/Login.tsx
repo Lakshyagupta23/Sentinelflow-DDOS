@@ -25,6 +25,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   github_token_missing: "GitHub did not return an access token.",
   github_profile_failed: "Could not read your GitHub profile.",
   github_missing_id: "GitHub did not return a user identifier.",
+  github_unverified_email: "A verified GitHub email address is required.",
   github_auth_error: "GitHub sign-in encountered an error.",
   db_unavailable: "Database is currently unavailable. Check DATABASE_URL.",
 };

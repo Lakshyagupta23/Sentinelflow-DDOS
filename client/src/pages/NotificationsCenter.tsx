@@ -81,7 +81,7 @@ export default function NotificationsCenter() {
 
   const handleDelete = (id: number) => {
     setNotifications(notifications.filter((n) => n.id !== id));
-    toast.success("Notification deleted");
+    toast.info("Preview only: notification removal is local to this session.");
   };
 
   const getNotificationIcon = (type: string) => {
@@ -122,7 +122,7 @@ export default function NotificationsCenter() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Incident Dispatch</h1>
-              <p className="text-xs text-muted-foreground font-mono">Active security alert dispatch queue and client notification channels</p>
+              <p className="text-xs text-muted-foreground font-mono">Preview notification queue (sample data; live alerts appear on Dashboard and Real-Time Telemetry)</p>
             </div>
             {unreadCount > 0 && (
               <div className="flex items-center gap-3">

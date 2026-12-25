@@ -1,4 +1,4 @@
-import { eq, and, or } from "drizzle-orm";
+import { eq, and, or, desc } from "drizzle-orm";
 import { getDb } from "./db";
 import { alertRules, threatIntelligence, notifications } from "../drizzle/schema";
 import { nanoid } from "nanoid";
@@ -159,31 +159,53 @@ export async function getThreatIntelligenceByIp(sourceIp: string) {
   try {
     const { enrichThreatIntelligence: enrichExternal } = await import("./external-threat-intel");
     const enriched = await enrichExternal(sourceIp);
+    const sources = enriched.sources ?? [];
+    const hasRealSource = sources.length > 0 && !sources.every((s) => s === "unconfigured" || s === "fallback");
 
-    // Store in database
+    // Do not persist unverified/unconfigured results into the real threat_intelligence table.
+    if (!hasRealSource) {
+      return {
+        threatId: `threat_${nanoid(10)}`,
+        sourceIp: enriched.ip || sourceIp,
+        reputation: "clean" as const,
+        threatLevel: "low" as const,
+        threatType: null,
+        threatActor: null,
+        knownBotnets: [],
+        source: "unconfigured",
+        lastSeen: new Date(),
+      };
+    }
+
+    const threatId = `threat_${nanoid(10)}`;
     await db.insert(threatIntelligence).values({
-      threatId: `threat_${Date.now()}`,
+      threatId,
       sourceIp: enriched.ip,
       reputation: enriched.reputation,
       threatLevel: enriched.threatLevel,
       threatType: enriched.threatType,
       threatActor: enriched.threatActor,
       knownBotnets: enriched.knownBotnets as any,
-      source: enriched.sources?.join(", "),
-      metadata: { sources: enriched.sources } as any,
+      source: sources.join(", "),
+      metadata: { sources } as any,
       lastSeen: new Date(),
     });
 
-    return enriched as any;
+    return {
+      ...enriched,
+      threatId,
+      sourceIp: enriched.ip,
+      source: sources.join(", "),
+      lastSeen: new Date(),
+    } as any;
   } catch (error) {
     console.error("Error enriching threat intelligence:", error);
-    // Return a clean entry if enrichment fails
     return {
-      threatId: `threat_${Date.now()}`,
+      threatId: `threat_${nanoid(10)}`,
       sourceIp,
       reputation: "clean" as const,
       threatLevel: "low" as const,
-      source: "fallback",
+      source: "unavailable",
       lastSeen: new Date(),
     };
   }
@@ -275,7 +297,7 @@ export async function getUserNotifications(userId: number, organizationId: numbe
         eq(notifications.organizationId, organizationId)
       )
     )
-    .orderBy((t) => t.createdAt)
+    .orderBy(desc(notifications.createdAt))
     .limit(limit);
 }
 

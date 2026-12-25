@@ -20,7 +20,7 @@ export default function Home() {
       icon: Shield,
       tag: "01 / DETECT",
       title: "Volumetric ML Parsing",
-      description: "Applies isolation forest modeling to classify multi-vector DDoS surges in under 1.2ms.",
+      description: "Applies scikit-learn Isolation Forest modeling to score volumetric, protocol, and application-layer traffic features.",
     },
     {
       icon: Activity,
@@ -32,13 +32,13 @@ export default function Home() {
       icon: RefreshCw,
       tag: "03 / MITIGATE",
       title: "Scrubber Routing Control",
-      description: "Instant mitigation response including hardware IP filtering and dynamic playbooks.",
+      description: "Configures IP block, rate-limit, CAPTCHA, and geo-block mitigation rules alongside automated playbooks.",
     },
     {
       icon: Lock,
       tag: "04 / SECURE",
       title: "Audit Integrity Logs",
-      description: "Cryptographically verified action logging with granular tenant and role permissions.",
+      description: "Structured audit log records with role-scoped endpoints and authenticated WebSocket updates.",
     },
   ];
 
@@ -89,7 +89,7 @@ export default function Home() {
               </h1>
 
               <p className="text-sm text-muted-foreground max-w-lg leading-relaxed font-sans">
-                SentinelFlow deploys modular ML classification filters to inspect multi-vector DDoS spikes at the sub-millisecond layer, triggering automated hardware routing mitigation.
+                SentinelFlow combines a scikit-learn Isolation Forest anomaly service with a React telemetry dashboard, alert rule builders, webhook dispatch, and mitigation playbooks.
               </p>
 
               <div className="flex gap-4">

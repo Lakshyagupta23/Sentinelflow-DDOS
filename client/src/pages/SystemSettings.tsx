@@ -28,9 +28,9 @@ export default function SystemSettings() {
 
     // Security Settings
     sessionTimeoutMinutes: 30,
-    enableMFA: true,
-    passwordMinLength: 12,
-    enforcePasswordHistory: true,
+    enableMFA: false,
+    passwordMinLength: 8,
+    enforcePasswordHistory: false,
 
     // Database Settings
     maxConnections: 100,
@@ -60,7 +60,7 @@ export default function SystemSettings() {
   }
 
   const handleSaveSettings = () => {
-    toast.success("Settings saved successfully");
+    toast.info("Preview only: settings persistence API is not wired yet.");
   };
 
   return (
@@ -71,7 +71,7 @@ export default function SystemSettings() {
             <Settings className="w-8 h-8" />
             System Settings
           </h1>
-          <p className="text-gray-600 mt-1">Configure platform-wide settings and preferences</p>
+          <p className="text-gray-600 mt-1">Configure platform-wide settings and preferences (preview UI; changes are not persisted to the database)</p>
         </div>
 
         <Tabs defaultValue="general" className="space-y-4">

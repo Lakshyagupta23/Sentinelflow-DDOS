@@ -9,51 +9,13 @@ import { trpc } from "@/lib/trpc";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Spinner } from "@/components/ui/spinner";
 
-const SAMPLE_THREATS = [
-  {
-    id: 1,
-    sourceIp: "192.168.1.100",
-    reputation: "malicious" as const,
-    threatLevel: "critical" as const,
-    threatType: "Botnet C&C",
-    threatActor: "APT28",
-    knownBotnets: ["Mirai", "Emotet"],
-    lastSeen: "2 hours ago",
-  },
-  {
-    id: 2,
-    sourceIp: "10.0.0.50",
-    reputation: "suspicious" as const,
-    threatLevel: "high" as const,
-    threatType: "Proxy",
-    threatActor: "Unknown",
-    knownBotnets: ["Shadowsocks"],
-    lastSeen: "30 minutes ago",
-  },
-  {
-    id: 3,
-    sourceIp: "172.16.0.1",
-    reputation: "clean" as const,
-    threatLevel: "low" as const,
-    threatType: "ISP",
-    threatActor: "None",
-    knownBotnets: [],
-    lastSeen: "Just now",
-  },
-];
-
-const THREAT_ACTORS = [
-  { name: "APT28", attacks: 1250, lastSeen: "2 hours ago", countries: ["Russia", "China"] },
-  { name: "Lazarus", attacks: 890, lastSeen: "6 hours ago", countries: ["North Korea"] },
-  { name: "APT29", attacks: 650, lastSeen: "12 hours ago", countries: ["Russia"] },
-  { name: "FIN7", attacks: 520, lastSeen: "1 day ago", countries: ["Unknown"] },
-];
+const THREAT_ACTORS: Array<{ name: string; attacks: number; lastSeen: string; countries: string[] }> = [];
 
 export default function ThreatIntelligenceDashboard() {
   const [searchIp, setSearchIp] = useState("");
   const [selectedThreat, setSelectedThreat] = useState<any>(null);
-  const [threats, setThreats] = useState(SAMPLE_THREATS);
-  const [isSearching, setIsSearching] = useState(false);
+  const [threats, setThreats] = useState<any[]>([]);
+  const [isSearching] = useState(false);
 
   // Fetch threat intelligence data
   const { data: threatIntelData, isLoading: isThreatLoading } = trpc.threatIntel.getMaliciousIps.useQuery({
@@ -69,8 +31,16 @@ export default function ThreatIntelligenceDashboard() {
   const handleLookupIp = async () => {
     const result = await lookupQuery.refetch();
     if (result.data) {
-      setThreats([result.data as any, ...threats]);
-      toast.success(`IP ${searchIp} enriched successfully`);
+      const normalized = {
+        ...result.data,
+        sourceIp: (result.data as any).sourceIp ?? (result.data as any).ip ?? searchIp,
+      };
+      setThreats((prev) => [normalized, ...prev]);
+      if ((normalized as any).source === "unconfigured" || (normalized as any).source === "unavailable") {
+        toast.info(`No external threat feed configured for ${searchIp}.`);
+      } else {
+        toast.success(`IP ${searchIp} enriched`);
+      }
       setSearchIp("");
     }
   };
@@ -199,7 +169,9 @@ export default function ThreatIntelligenceDashboard() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[9px] font-mono text-muted-foreground uppercase">Known Botnet Signatures</p>
-                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">18</p>
+                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">
+                  {new Set(threats.flatMap((t) => (Array.isArray(t.knownBotnets) ? t.knownBotnets : []))).size}
+                </p>
               </div>
               <Globe className="w-6 h-6 text-[#c5a880] opacity-30" />
             </div>
@@ -208,8 +180,8 @@ export default function ThreatIntelligenceDashboard() {
           <Card className="glass-card rounded-none border-[#c5a880]/15 p-4 bg-[#13151a]/30">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[9px] font-mono text-muted-foreground uppercase">CVE Vulnerabilities</p>
-                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">156</p>
+                <p className="text-[9px] font-mono text-muted-foreground uppercase">Total Enriched IPs</p>
+                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">{threats.length}</p>
               </div>
               <Shield className="w-6 h-6 text-[#c5a880] opacity-30" />
             </div>
@@ -226,11 +198,15 @@ export default function ThreatIntelligenceDashboard() {
               <div className="flex justify-center py-8">
                 <Spinner />
               </div>
+            ) : threats.length === 0 ? (
+              <p className="text-xs font-mono text-muted-foreground py-8 text-center">
+                No threat intelligence records loaded. Configure `ALIENVAULT_OTX_API_KEY`, `SHODAN_API_KEY`, or `ABUSEIPDB_API_KEY` to enrich live IPs.
+              </p>
             ) : (
               <div className="space-y-3">
-                {(threats as any[]).map((threat: any) => (
+                {(threats as any[]).map((threat: any, idx: number) => (
                   <div
-                    key={threat.id}
+                    key={threat.threatId ?? threat.id ?? threat.sourceIp ?? threat.ip ?? idx}
                     className="p-4 border border-[#c5a880]/10 bg-[#13151a]/30 rounded-none hover:border-[#c5a880]/30 cursor-pointer transition-colors"
                     onClick={() => setSelectedThreat(threat)}
                   >
@@ -238,7 +214,7 @@ export default function ThreatIntelligenceDashboard() {
                       <div className="flex-1">
                         <div className="flex items-center gap-3 mb-2">
                           <code className="text-xs font-mono text-[#c5a880]">
-                            {threat.sourceIp}
+                            {threat.sourceIp ?? threat.ip ?? "Unknown IP"}
                           </code>
                           <Badge className={getReputationColor(threat.reputation || "clean")}>
                             {threat.reputation || "clean"}
@@ -248,7 +224,8 @@ export default function ThreatIntelligenceDashboard() {
                           </span>
                         </div>
                         <p className="text-[10px] font-mono text-muted-foreground">
-                          {threat.threatType} • Threat actor group: {threat.threatActor}
+                          {threat.threatType || "Unclassified"} • Source: {threat.source || "unknown"}
+                          {threat.threatActor ? ` • Actor: ${threat.threatActor}` : ""}
                         </p>
                         {threat.knownBotnets && threat.knownBotnets.length > 0 && (
                           <div className="mt-2.5 flex gap-1.5 flex-wrap">
@@ -284,6 +261,11 @@ export default function ThreatIntelligenceDashboard() {
             <CardTitle className="text-[#c5a880] font-serif text-sm tracking-wider uppercase">Active Threat Actors & Campaign Tracking</CardTitle>
           </CardHeader>
           <CardContent className="pt-6">
+            {THREAT_ACTORS.length === 0 ? (
+              <p className="text-xs font-mono text-muted-foreground py-6 text-center">
+                No verified threat actor attributions available from connected feeds.
+              </p>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {THREAT_ACTORS.map((actor) => (
                 <div key={actor.name} className="p-4 border border-[#c5a880]/10 bg-[#13151a]/30 rounded-none hover:border-[#c5a880]/30 transition-all duration-300">
@@ -306,6 +288,7 @@ export default function ThreatIntelligenceDashboard() {
                 </div>
               ))}
             </div>
+            )}
           </CardContent>
         </Card>
 
@@ -375,8 +358,12 @@ export default function ThreatIntelligenceDashboard() {
                   >
                     {blockIpMutation.isPending ? "Syncing..." : "Block Threat IP"}
                   </Button>
-                  <Button variant="outline" className="flex-1 border-[#c5a880]/30 bg-transparent hover:bg-[#c5a880]/5 text-[#c5a880] rounded-none font-mono text-[10px] uppercase h-10">
-                    Add to Watchlist
+                  <Button
+                    variant="outline"
+                    disabled
+                    className="flex-1 border-[#c5a880]/30 bg-transparent text-[#c5a880] rounded-none font-mono text-[10px] uppercase h-10"
+                  >
+                    Watchlist (Not Wired)
                   </Button>
                 </div>
               </div>

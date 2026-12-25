@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 interface Node3D {
   id: string;
@@ -13,9 +13,9 @@ interface Node3D {
 
 export default function ThreeDExplodedNodes() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
-  const [, setActiveNode] = useState<Node3D | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const scrollProgressRef = useRef(0);
+  const mousePosRef = useRef({ x: -1000, y: -1000 });
 
   // Nodes definition representing the SentinelFlow security nodes
   const nodes: Node3D[] = [
@@ -42,7 +42,7 @@ export default function ThreeDExplodedNodes() {
     const handleScroll = () => {
       const scrollHeight = document.documentElement.scrollHeight - window.innerHeight;
       if (scrollHeight > 0) {
-        setScrollProgress(window.scrollY / scrollHeight);
+        scrollProgressRef.current = window.scrollY / scrollHeight;
       }
     };
 
@@ -73,10 +73,10 @@ export default function ThreeDExplodedNodes() {
     // Track mouse coordinates
     const handleMouseMove = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
-      setMousePos({
+      mousePosRef.current = {
         x: e.clientX - rect.left,
         y: e.clientY - rect.top,
-      });
+      };
     };
     canvas.addEventListener("mousemove", handleMouseMove);
 
@@ -131,6 +131,9 @@ export default function ThreeDExplodedNodes() {
         ctx.lineTo(canvas.width, y);
         ctx.stroke();
       }
+
+      const scrollProgress = scrollProgressRef.current;
+      const mousePos = mousePosRef.current;
 
       // Outer security ring boundary
       ctx.strokeStyle = "rgba(197, 168, 128, 0.05)";
@@ -212,8 +215,6 @@ export default function ThreeDExplodedNodes() {
         ctx.fillText(node.id.toUpperCase(), node.proj.x + size + 6, node.proj.y + 3);
       });
 
-      setActiveNode(hovered);
-
       // Render tactical dashboard overlay box on hover
       if (hovered) {
         const active: (typeof projectedNodes)[number] = hovered;
@@ -275,6 +276,10 @@ export default function ThreeDExplodedNodes() {
       ctx.fillText(`GRAVITY DRIFT MODULE: ${(1 + scrollProgress * 1.6).toFixed(2)}X`, 0, 0);
       ctx.restore();
 
+      if (overlayRef.current) {
+        overlayRef.current.textContent = `VECTOR_ANGLE: ${(rotationAngle % (Math.PI * 2)).toFixed(3)} | EXPLODE: ${(scrollProgress * 100).toFixed(0)}%`;
+      }
+
       animationFrameId = requestAnimationFrame(render);
     };
 
@@ -285,9 +290,7 @@ export default function ThreeDExplodedNodes() {
       window.removeEventListener("resize", resizeCanvas);
       canvas.removeEventListener("mousemove", handleMouseMove);
     };
-  }, [scrollProgress, mousePos]);
-
-  const rawAngle = Date.now() * 0.00025;
+  }, []);
 
   return (
     <div className="relative w-full h-full min-h-[420px] border border-border bg-card/5 backdrop-blur-[1px] rounded-sm overflow-hidden select-none">
@@ -302,7 +305,7 @@ export default function ThreeDExplodedNodes() {
       {/* Blueprint Coordinates Overlay */}
       <div className="absolute bottom-2.5 left-2.5 text-[7px] font-mono text-muted-foreground space-y-0.5 pointer-events-none">
         <div>CORE: CLOUD_NODE_GRID_3D</div>
-        <div>VECTOR_ANGLE: {rawAngle.toFixed(3)} | EXPLODE: {(scrollProgress * 100).toFixed(0)}%</div>
+        <div ref={overlayRef}>VECTOR_ANGLE: 0.000 | EXPLODE: 0%</div>
       </div>
     </div>
   );

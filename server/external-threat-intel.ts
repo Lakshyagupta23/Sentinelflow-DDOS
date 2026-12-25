@@ -1,5 +1,4 @@
 import { cache } from "./cache";
-import { getSampleMaliciousIps, getSampleThreatDataByIp } from "./sample-threat-data";
 
 /**
  * External Threat Intelligence Service
@@ -25,6 +24,8 @@ const CACHE_TTL = 24 * 60 * 60 * 1000;
  * https://otx.alienvault.com/api
  */
 export async function queryAlienVaultOTX(ip: string): Promise<Partial<ThreatIntelResult> | null> {
+  const apiKey = process.env.ALIENVAULT_OTX_API_KEY?.trim();
+  if (!apiKey) return null;
   try {
     // Check cache first
     const cacheKey = `otx:${ip}`;
@@ -32,10 +33,11 @@ export async function queryAlienVaultOTX(ip: string): Promise<Partial<ThreatInte
     if (cached) return cached;
 
     // AlienVault OTX API endpoint
-    const response = await fetch(`https://otx.alienvault.com/api/v1/indicators/IPv4/${ip}/general`, {
+    const response = await fetch(`https://otx.alienvault.com/api/v1/indicators/IPv4/${encodeURIComponent(ip)}/general`, {
       headers: {
-        "X-OTX-API-KEY": process.env.ALIENVAULT_OTX_API_KEY || "default",
+        "X-OTX-API-KEY": apiKey,
       },
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!response.ok) {
@@ -72,15 +74,18 @@ export async function queryAlienVaultOTX(ip: string): Promise<Partial<ThreatInte
  * https://www.shodan.io/api
  */
 export async function queryShodan(ip: string): Promise<Partial<ThreatIntelResult> | null> {
+  const apiKey = process.env.SHODAN_API_KEY?.trim();
+  if (!apiKey) return null;
   try {
     const cacheKey = `shodan:${ip}`;
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
-    const response = await fetch(`https://api.shodan.io/shodan/host/${ip}?key=${process.env.SHODAN_API_KEY}`, {
+    const response = await fetch(`https://api.shodan.io/shodan/host/${encodeURIComponent(ip)}?key=${encodeURIComponent(apiKey)}`, {
       headers: {
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!response.ok) {
@@ -110,6 +115,8 @@ export async function queryShodan(ip: string): Promise<Partial<ThreatIntelResult
  * https://www.abuseipdb.com/api
  */
 export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelResult> | null> {
+  const apiKey = process.env.ABUSEIPDB_API_KEY?.trim();
+  if (!apiKey) return null;
   try {
     const cacheKey = `abuseipdb:${ip}`;
     const cached = cache.get(cacheKey);
@@ -118,13 +125,14 @@ export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelRes
     const response = await fetch("https://api.abuseipdb.com/api/v2/check", {
       method: "POST",
       headers: {
-        Key: process.env.ABUSEIPDB_API_KEY || "default",
+        Key: apiKey,
         Accept: "application/json",
       },
       body: new URLSearchParams({
         ipAddress: ip,
         maxAgeInDays: "90",
       }).toString(),
+      signal: AbortSignal.timeout(8000),
     });
 
     if (!response.ok) {
@@ -171,11 +179,18 @@ export async function enrichThreatIntelligence(ip: string): Promise<ThreatIntelR
   if (shodan) results.push(shodan);
   if (abuseipdb) results.push(abuseipdb);
 
-  // If no results from external APIs, try sample data
+  // Never fabricate malicious threat intelligence when external feeds are unconfigured or unreachable.
   if (results.length === 0) {
-    console.log(`[Enrichment] No external data for ${ip}, using sample data`);
-    const sampleData = getSampleThreatDataByIp(ip);
-    return sampleData as ThreatIntelResult;
+    return {
+      ip,
+      reputation: "clean",
+      threatLevel: "low",
+      threatType: null,
+      threatActor: null,
+      knownBotnets: [],
+      lastSeen: new Date().toISOString(),
+      sources: ["unconfigured"],
+    };
   }
 
   // Aggregate results
@@ -240,20 +255,15 @@ export async function getMaliciousIpsFromFeeds(): Promise<string[]> {
 
     const result = Array.from(ips);
 
-    // Use sample data if no IPs were fetched
+    // Never return fabricated sample IPs when external feeds fail or are empty.
     if (result.length === 0) {
-      console.log("[Feeds] No IPs fetched from feeds, using sample data");
-      const sampleIps = getSampleMaliciousIps().map((t) => t.ip);
-      cache.set(cacheKey, sampleIps, 6 * 60 * 60 * 1000);
-      return sampleIps;
+      return [];
     }
 
     cache.set(cacheKey, result, 6 * 60 * 60 * 1000); // 6 hour cache
     return result;
   } catch (error) {
     console.error("[Feeds] Error getting malicious IPs:", error);
-    // Fallback to sample data
-    const sampleIps = getSampleMaliciousIps().map((t) => t.ip);
-    return sampleIps;
+    return [];
   }
 }
