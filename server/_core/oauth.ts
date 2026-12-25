@@ -17,6 +17,11 @@ const attempts = new Map<string, { count: number; resetAt: number }>();
 
 function checkRateLimit(key: string): boolean {
   const now = Date.now();
+  if (attempts.size > 1000) {
+    for (const [k, v] of attempts) {
+      if (now > v.resetAt) attempts.delete(k);
+    }
+  }
   const entry = attempts.get(key);
   if (!entry || now > entry.resetAt) {
     attempts.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
@@ -189,7 +194,9 @@ export function registerOAuthRoutes(app: Express) {
 
     try {
       const user = await db.getUserByEmail(email);
-      const valid = user ? await verifyPassword(parsed.data.password, user.passwordHash) : false;
+      // Dummy check keeps timing closer when email does not exist.
+      const dummyHash = "scrypt:00000000000000000000000000000000:" + "0".repeat(128);
+      const valid = await verifyPassword(parsed.data.password, user?.passwordHash ?? dummyHash);
 
       if (!user || !valid) {
         res.status(401).json({ error: "Invalid email or password" });
@@ -400,8 +407,8 @@ export function registerOAuthRoutes(app: Express) {
         }
       }
 
-      if (!profile.id) {
-        res.redirect(302, "/login?error=github_missing_id");
+      if (!profile.id || !email) {
+        res.redirect(302, "/login?error=github_unverified_email");
         return;
       }
 
@@ -409,7 +416,7 @@ export function registerOAuthRoutes(app: Express) {
       await db.upsertUser({
         openId,
         name: profile.name || profile.login || "GitHub User",
-        email: email ? email.toLowerCase() : null,
+        email: email.toLowerCase(),
         loginMethod: "github",
         lastSignedIn: new Date(),
       });

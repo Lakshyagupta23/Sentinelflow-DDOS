@@ -262,7 +262,13 @@ export default function ThreatIntelligenceDashboard() {
                       </div>
                       <div className="text-right">
                         <p className="text-[9px] font-mono text-muted-foreground">Last observed</p>
-                        <p className="text-xs font-mono text-[#e2e8f0] mt-1">{threat.lastSeen}</p>
+                        <p className="text-xs font-mono text-[#e2e8f0] mt-1">
+                          {threat.lastSeen
+                            ? new Date(threat.lastSeen).toString() === "Invalid Date"
+                              ? String(threat.lastSeen)
+                              : new Date(threat.lastSeen).toLocaleString()
+                            : "Unknown"}
+                        </p>
                       </div>
                     </div>
                   </div>

@@ -24,6 +24,7 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions = {}) {
     "disconnected"
   );
   const wsRef = useRef<WebSocket | null>(null);
+  const manualCloseRef = useRef(false);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const maxReconnectAttempts = 5;
@@ -140,15 +141,13 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions = {}) {
         setConnectionStatus("disconnected");
         wsRef.current = null;
 
+        if (manualCloseRef.current) return;
+
         // Attempt to reconnect
         if (reconnectAttemptsRef.current < maxReconnectAttempts) {
           reconnectAttemptsRef.current++;
-          console.log(
-            `[Realtime] Attempting to reconnect (${reconnectAttemptsRef.current}/${maxReconnectAttempts})...`
-          );
-
           reconnectTimeoutRef.current = setTimeout(() => {
-            connect();
+            if (!manualCloseRef.current) connect();
           }, reconnectDelay);
         } else {
           console.error("[Realtime] Max reconnection attempts reached");
@@ -156,17 +155,20 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions = {}) {
         }
       };
 
+      manualCloseRef.current = false;
       wsRef.current = ws;
     } catch (error) {
       console.error("[Realtime] Error connecting to WebSocket:", error);
       setConnectionStatus("disconnected");
       toast.error("Failed to connect to real-time server");
     }
-  }, [user, channelsStr]);
+  }, [user?.id, channelsStr]);
 
   const disconnect = useCallback(() => {
+    manualCloseRef.current = true;
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
     }
 
     if (wsRef.current) {

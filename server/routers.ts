@@ -1,7 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import * as db from "./db";
@@ -418,7 +418,7 @@ export const appRouter = router({
         return await advFeatures.getUserOrganizations(ctx.user.id);
       }),
 
-    addMember: protectedProcedure
+    addMember: adminProcedure
       .input(z.object({
         organizationId: z.number(),
         userId: z.number(),
@@ -499,11 +499,16 @@ export const appRouter = router({
 
   // ============ Webhook Management Router ============
   webhooks: router({
-    list: protectedProcedure
+    list: adminProcedure
       .input(z.object({ organizationId: z.number() }))
       .query(async ({ input }) => {
         const webhooksDb = await import("./webhooks-db");
-        return await webhooksDb.listWebhooks(input.organizationId);
+        const list = await webhooksDb.listWebhooks(input.organizationId);
+        // Never leak webhook signing secrets to browser responses.
+        return list.map(({ secret: _secret, ...safe }) => ({
+          ...safe,
+          secretConfigured: Boolean(_secret),
+        }));
       }),
 
     register: protectedProcedure

@@ -1,6 +1,24 @@
 /**
- * Data export utilities for CSV and JSON formats
+ * Data export utilities for CSV and JSON formats (with CSV formula injection protection).
  */
+
+function escapeCsvCell(value: unknown): string {
+  let stringValue =
+    value === null || value === undefined
+      ? ""
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
+
+  // Neutralize spreadsheet formula execution (CSV injection).
+  if (/^[=+\-@\t\r]/.test(stringValue)) {
+    stringValue = `'${stringValue}`;
+  }
+
+  return /[",\r\n]/.test(stringValue)
+    ? `"${stringValue.replace(/"/g, '""')}"`
+    : stringValue;
+}
 
 export function exportToCSV<T extends Record<string, any>>(
   data: T[],
@@ -9,29 +27,14 @@ export function exportToCSV<T extends Record<string, any>>(
 ) {
   if (data.length === 0) return;
 
-  // Determine columns
   const cols = columns || (Object.keys(data[0]) as (keyof T)[]);
-
-  // Create CSV header
-  const header = cols.join(",");
-
-  // Create CSV rows
+  const header = cols.map((col) => escapeCsvCell(String(col))).join(",");
   const rows = data.map((item) =>
-    cols
-      .map((col) => {
-        const value = item[col];
-        // Escape quotes and wrap in quotes if contains comma
-        const stringValue = String(value || "");
-        return stringValue.includes(",") || stringValue.includes('"')
-          ? `"${stringValue.replace(/"/g, '""')}"`
-          : stringValue;
-      })
-      .join(",")
+    cols.map((col) => escapeCsvCell(item[col])).join(",")
   );
 
-  // Combine and download
   const csv = [header, ...rows].join("\n");
-  downloadFile(csv, `${filename}.csv`, "text/csv");
+  downloadFile(csv, `${filename}.csv`, "text/csv;charset=utf-8");
 }
 
 export function exportToJSON<T>(data: T[], filename: string) {
@@ -56,24 +59,19 @@ function downloadFile(content: string, filename: string, mimeType: string) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/**
- * Generate report with metadata
- */
 export function generateReport<T extends Record<string, any>>(
   data: T[],
   title: string,
   metadata?: Record<string, any>
 ) {
-  const report = {
+  return {
     title,
     generatedAt: new Date().toISOString(),
     totalRecords: data.length,
     metadata,
     data,
   };
-
-  return report;
 }

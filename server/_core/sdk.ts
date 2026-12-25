@@ -86,7 +86,12 @@ class AuthService {
       });
       const { openId, appId, name } = payload as Record<string, unknown>;
 
-      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || !isNonEmptyString(name)) {
+      if (
+        !isNonEmptyString(openId) ||
+        !isNonEmptyString(appId) ||
+        !isNonEmptyString(name) ||
+        appId !== ENV.appId
+      ) {
         return null;
       }
 
@@ -110,10 +115,14 @@ class AuthService {
       throw ForbiddenError("User not found");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: new Date(),
-    });
+    // Throttle lastSignedIn updates to avoid a DB write on every single API call.
+    const lastMs = user.lastSignedIn ? new Date(user.lastSignedIn).getTime() : 0;
+    if (Date.now() - lastMs > 5 * 60 * 1000) {
+      await db.upsertUser({
+        openId: user.openId,
+        lastSignedIn: new Date(),
+      });
+    }
 
     return sanitizeUser(user);
   }

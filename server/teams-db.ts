@@ -1,6 +1,6 @@
 import { getDb } from "./db";
 import { teams, teamMembers } from "../drizzle/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import crypto from "crypto";
 
 export interface TeamRecord {
@@ -281,10 +281,7 @@ export async function getUserTeams(userId: number): Promise<TeamRecord[]> {
   const results = await db
     .select()
     .from(teams)
-    .where((t) => {
-      const { inArray } = require("drizzle-orm");
-      return inArray(t.id, teamIds);
-    });
+    .where(inArray(teams.id, teamIds));
 
   return results.map((t) => ({
     id: t.id,

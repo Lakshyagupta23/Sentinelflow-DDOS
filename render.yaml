@@ -7,6 +7,9 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn ml_service:app --host 0.0.0.0 --port $PORT
     plan: free
+    envVars:
+      - key: ML_API_KEY
+        generateValue: true
 
   # 2. Node.js Express Backend & React Frontend Server
   - type: web
@@ -18,8 +21,15 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: JWT_SECRET
+        generateValue: true
       - key: DATABASE_URL
-        sync: false # Will prompt user for their TiDB Cloud MySQL URL during deploy
+        sync: false
+      - key: ML_API_KEY
+        fromService:
+          name: sentinelflow-ml-service
+          type: web
+          envVarKey: ML_API_KEY
       - key: ML_SERVICE_URL
         fromService:
           name: sentinelflow-ml-service

@@ -1,68 +1,54 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
+import { toast } from "sonner";
 
 export type ToastType = "success" | "error" | "warning" | "info";
 
-export interface Toast {
-  id: string;
-  type: ToastType;
-  message: string;
-  duration?: number;
-}
-
 /**
- * Hook for toast notifications
+ * Delegates directly to sonner's mounted <Toaster /> so notifications always render.
  */
 export function useToast() {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-
   const addToast = useCallback(
-    (message: string, type: ToastType = "info", duration = 3000) => {
-      const id = Math.random().toString(36).substr(2, 9);
-      const toast: Toast = { id, type, message, duration };
-
-      setToasts((prev) => [...prev, toast]);
-
-      if (duration > 0) {
-        setTimeout(() => {
-          removeToast(id);
-        }, duration);
+    (message: string, type: ToastType = "info", duration = 3500) => {
+      switch (type) {
+        case "success":
+          return String(toast.success(message, { duration }));
+        case "error":
+          return String(toast.error(message, { duration }));
+        case "warning":
+          return String(toast.warning(message, { duration }));
+        default:
+          return String(toast.info(message, { duration }));
       }
-
-      return id;
     },
     []
   );
 
   const removeToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    toast.dismiss(id);
   }, []);
 
   const success = useCallback(
-    (message: string, duration?: number) =>
-      addToast(message, "success", duration),
+    (message: string, duration?: number) => addToast(message, "success", duration),
     [addToast]
   );
 
   const error = useCallback(
-    (message: string, duration?: number) =>
-      addToast(message, "error", duration),
+    (message: string, duration?: number) => addToast(message, "error", duration),
     [addToast]
   );
 
   const warning = useCallback(
-    (message: string, duration?: number) =>
-      addToast(message, "warning", duration),
+    (message: string, duration?: number) => addToast(message, "warning", duration),
     [addToast]
   );
 
   const info = useCallback(
-    (message: string, duration?: number) =>
-      addToast(message, "info", duration),
+    (message: string, duration?: number) => addToast(message, "info", duration),
     [addToast]
   );
 
   return {
-    toasts,
+    toasts: [] as const,
     addToast,
     removeToast,
     success,

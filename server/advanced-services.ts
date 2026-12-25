@@ -62,7 +62,11 @@ export async function deleteAlertRule(ruleId: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  await db.delete(alertRules).where(eq(alertRules.ruleId, ruleId));
+  if (/^\d+$/.test(ruleId)) {
+    await db.delete(alertRules).where(eq(alertRules.id, Number(ruleId)));
+  } else {
+    await db.delete(alertRules).where(eq(alertRules.ruleId, ruleId));
+  }
   return { success: true };
 }
 

@@ -1,7 +1,8 @@
 import { getDb } from "./db";
 import { webhooks, webhookDeliveries } from "../drizzle/schema";
-import { eq } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import crypto from "crypto";
+import { assertSafeWebhookUrl } from "./_core/urlSafety";
 
 export interface WebhookConfig {
   url: string;
@@ -168,10 +169,10 @@ export function verifySignature(
   secret: string
 ): boolean {
   const expected = generateSignature(payload, secret);
-  return crypto.timingSafeEqual(
-    Buffer.from(signature),
-    Buffer.from(expected)
-  );
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
 export async function deliverWebhook(
@@ -193,7 +194,8 @@ export async function deliverWebhook(
   const deliveryId = `del_${crypto.randomBytes(8).toString("hex")}`;
 
   try {
-    const response = await fetch(webhook.url, {
+    const safeUrl = await assertSafeWebhookUrl(webhook.url);
+    const response = await fetch(safeUrl.toString(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -202,8 +204,11 @@ export async function deliverWebhook(
         "X-Event-Type": eventType,
       },
       body: payloadStr,
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
     });
 
+    const responseText = (await response.text()).slice(0, 4096);
     await db.insert(webhookDeliveries).values({
       deliveryId,
       webhookId: webhook.id,
@@ -211,7 +216,7 @@ export async function deliverWebhook(
       payload,
       status: response.ok ? "success" : "failed",
       statusCode: response.status,
-      response: await response.text(),
+      response: responseText,
       retryCount: 0,
     });
   } catch (error) {
@@ -239,11 +244,10 @@ export async function getWebhookDeliveries(webhookId: string, limit = 50) {
 
   if (!webhook.length) return [];
 
-  const { desc } = require('drizzle-orm');
   return db
     .select()
     .from(webhookDeliveries)
     .where(eq(webhookDeliveries.webhookId, webhook[0].id))
-    .limit(limit)
+    .limit(Math.min(Math.max(1, limit), 200))
     .orderBy(desc(webhookDeliveries.createdAt));
 }

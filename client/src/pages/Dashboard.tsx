@@ -13,6 +13,11 @@ const COLORS = ["#c5a880", "#64748b", "#8a9a86", "#475569", "#a3a3a3"];
 export default function Dashboard() {
   const { loading } = useAuth();
 
+  // Always call hooks unconditionally before any early return (Rules of Hooks fix).
+  const attacksQuery = trpc.attacks.list.useQuery({ limit: 50 }, { enabled: !loading });
+  const trafficQuery = trpc.traffic.recent.useQuery({ limit: 60 }, { enabled: !loading });
+  const alertsQuery = trpc.alerts.unread.useQuery(undefined, { enabled: !loading });
+
   if (loading) {
     return (
       <DashboardLayout>
@@ -23,22 +28,27 @@ export default function Dashboard() {
     );
   }
 
-  const attacksQuery = trpc.attacks.ongoing.useQuery();
-  const trafficQuery = trpc.traffic.recent.useQuery({ limit: 60 });
-  const alertsQuery = trpc.alerts.unread.useQuery();
-
   const trafficData = trafficQuery.data?.map((m: any) => ({
     time: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     volume: parseFloat(String(m.trafficVolume || 0)),
     rate: parseFloat(String(m.requestRate || 0)),
   })) || [];
 
-  const protocolData = trafficQuery.data?.[0]?.protocolBreakdown
-    ? Object.entries(JSON.parse(trafficQuery.data[0].protocolBreakdown as string)).map(([name, value]: [string, any]) => ({
-        name: name.toUpperCase(),
-        value,
-      }))
-    : [];
+  let parsedProtocol: Record<string, any> = {};
+  const rawProtocol = trafficQuery.data?.[0]?.protocolBreakdown;
+  if (rawProtocol && typeof rawProtocol === "object") {
+    parsedProtocol = rawProtocol as Record<string, any>;
+  } else if (typeof rawProtocol === "string") {
+    try {
+      parsedProtocol = JSON.parse(rawProtocol);
+    } catch {
+      parsedProtocol = {};
+    }
+  }
+  const protocolData = Object.entries(parsedProtocol).map(([name, value]: [string, any]) => ({
+    name: name.toUpperCase(),
+    value: Number(value) || 0,
+  }));
 
   const severityStats = attacksQuery.data?.reduce((acc: any, attack: any) => {
     const key = attack.severity;
@@ -68,7 +78,7 @@ export default function Dashboard() {
     },
     {
       title: "Traffic Volume",
-      value: `${Math.round(parseFloat(String(attacksQuery.data?.[0]?.peakTraffic || 0)))} Gbps`,
+      value: `${Math.round(parseFloat(String(trafficQuery.data?.[0]?.trafficVolume ?? attacksQuery.data?.[0]?.peakTraffic ?? 0)))} Gbps`,
       icon: TrendingUp,
       bgClass: "border-[#c5a880]/30 text-[#c5a880] bg-[#c5a880]/5",
       trend: "-5%",
@@ -235,7 +245,7 @@ export default function Dashboard() {
                   <div key={idx} className="flex items-center justify-between p-4 bg-[#13151a]/30 border border-[#c5a880]/10 rounded-none hover:border-[#c5a880]/30 transition-all duration-300 group animate-fade-in-up" style={{ animationDelay: `${idx * 50}ms` }}>
                     <div className="flex-1">
                       <div className="flex items-center gap-3 mb-1">
-                        <h4 className="font-semibold font-serif text-xs text-[#e2e8f0] uppercase tracking-wider">{attack.attackType}</h4>
+                        <h4 className="font-semibold font-serif text-xs text-[#e2e8f0] uppercase tracking-wider">{attack.type ?? attack.attackType}</h4>
                         <Badge className={`badge-${attack.severity.toLowerCase()} rounded-none text-[8px] font-mono uppercase px-1.5 py-0.5`}>{attack.severity}</Badge>
                       </div>
                       <p className="text-[10px] font-mono text-muted-foreground flex items-center gap-1.5">
