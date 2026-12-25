@@ -5,6 +5,7 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
+import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import AttackForensics from "./pages/AttackForensics";
 import MitigationControls from "./pages/MitigationControls";
@@ -39,6 +40,7 @@ function Router() {
   return (
     <Switch>
       <Route path={"/"} component={isAuthenticated ? Dashboard : Home} />
+      <Route path={"/login"} component={Login} />
       <Route path={"/dashboard"} component={Dashboard} />
       <Route path={"/forensics"} component={AttackForensics} />
       <Route path={"/mitigation"} component={MitigationControls} />

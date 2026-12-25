@@ -11,11 +11,13 @@ export const users = mysqlTable("users", {
    * Use this for relations between tables.
    */
   id: int("id").autoincrement().primaryKey(),
-  /** Manus OAuth identifier (openId) returned from the OAuth callback. Unique per user. */
+  /** Unique provider identifier (local_<uuid>, google_<sub>, or github_<id>). */
   openId: varchar("openId", { length: 64 }).notNull().unique(),
   organizationId: int("organizationId"),
   name: text("name"),
   email: varchar("email", { length: 320 }),
+  /** Scrypt-hashed password for self-hosted email/password accounts (nullable for OAuth users). */
+  passwordHash: text("passwordHash"),
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin", "security_analyst", "devops_sre", "it_manager"]).default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),

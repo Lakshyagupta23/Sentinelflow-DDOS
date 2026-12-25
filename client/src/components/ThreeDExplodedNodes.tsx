@@ -172,7 +172,7 @@ export default function ThreeDExplodedNodes() {
       });
 
       // Render nodes & verify mouse hover proximity
-      let hovered: typeof nodes[0] | null = null;
+      let hovered: (typeof projectedNodes)[number] | null = null;
       let minDistance = 24;
 
       projectedNodes.forEach((node) => {
@@ -216,7 +216,7 @@ export default function ThreeDExplodedNodes() {
 
       // Render tactical dashboard overlay box on hover
       if (hovered) {
-        const active: Node3D = hovered;
+        const active: (typeof projectedNodes)[number] = hovered;
         ctx.save();
 
         const boxX = Math.min(active.proj.x + 16, canvas.width - 230);
