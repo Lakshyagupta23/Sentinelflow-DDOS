@@ -31,7 +31,4 @@ services:
           type: web
           envVarKey: ML_API_KEY
       - key: ML_SERVICE_URL
-        fromService:
-          name: sentinelflow-ml-service
-          type: web
-          property: host
+        value: https://sentinelflow-ml-service.onrender.com
