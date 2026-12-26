@@ -112,7 +112,7 @@ export async function queryShodan(ip: string): Promise<Partial<ThreatIntelResult
 
 /**
  * Query AbuseIPDB for IP abuse reports
- * https://www.abuseipdb.com/api
+ * https://docs.abuseipdb.com/#check-endpoint
  */
 export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelResult> | null> {
   const apiKey = process.env.ABUSEIPDB_API_KEY?.trim();
@@ -122,16 +122,16 @@ export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelRes
     const cached = cache.get(cacheKey);
     if (cached) return cached;
 
-    const response = await fetch("https://api.abuseipdb.com/api/v2/check", {
-      method: "POST",
+    const params = new URLSearchParams({
+      ipAddress: ip,
+      maxAgeInDays: "90",
+    });
+    const response = await fetch(`https://api.abuseipdb.com/api/v2/check?${params.toString()}`, {
+      method: "GET",
       headers: {
         Key: apiKey,
         Accept: "application/json",
       },
-      body: new URLSearchParams({
-        ipAddress: ip,
-        maxAgeInDays: "90",
-      }).toString(),
       signal: AbortSignal.timeout(8000),
     });
 
@@ -141,10 +141,14 @@ export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelRes
     }
 
     const data = await response.json();
-    const abuseData = data.data;
+    const abuseData = data?.data;
+    if (!abuseData) {
+      console.warn(`[AbuseIPDB] Unexpected response payload for IP ${ip}`);
+      return null;
+    }
 
     // Parse AbuseIPDB response
-    const abuseScore = abuseData.abuseConfidenceScore || 0;
+    const abuseScore = Number(abuseData.abuseConfidenceScore) || 0;
     const result: Partial<ThreatIntelResult> = {
       ip,
       reputation: abuseScore > 75 ? "malicious" : abuseScore > 25 ? "suspicious" : "clean",
@@ -159,6 +163,87 @@ export async function queryAbuseIPDB(ip: string): Promise<Partial<ThreatIntelRes
   } catch (error) {
     console.error("[AbuseIPDB] Error querying AbuseIPDB:", error);
     return null;
+  }
+}
+
+/**
+ * Lightweight live connectivity check for threat-intelligence API keys.
+ * Never includes API key values in returned details.
+ */
+export async function verifyThreatIntelProvider(
+  provider: "abuseipdb" | "otx" | "shodan"
+): Promise<{ ok: boolean; detail: string }> {
+  try {
+    if (provider === "abuseipdb") {
+      const apiKey = process.env.ABUSEIPDB_API_KEY?.trim();
+      if (!apiKey) return { ok: false, detail: "Missing ABUSEIPDB_API_KEY" };
+
+      const params = new URLSearchParams({ ipAddress: "8.8.8.8", maxAgeInDays: "90" });
+      const res = await fetch(`https://api.abuseipdb.com/api/v2/check?${params.toString()}`, {
+        method: "GET",
+        headers: { Key: apiKey, Accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) {
+        return { ok: false, detail: `AbuseIPDB API returned HTTP ${res.status}` };
+      }
+      const payload = await res.json();
+      const score = payload?.data?.abuseConfidenceScore;
+      const usage = payload?.data?.usageType || "unknown usage";
+      return {
+        ok: true,
+        detail: `Authenticated to AbuseIPDB v2 (8.8.8.8 confidence: ${score ?? "n/a"}%, ${usage})`,
+      };
+    }
+
+    if (provider === "otx") {
+      const apiKey = process.env.ALIENVAULT_OTX_API_KEY?.trim();
+      if (!apiKey) return { ok: false, detail: "Missing ALIENVAULT_OTX_API_KEY" };
+
+      const res = await fetch("https://otx.alienvault.com/api/v1/user/me", {
+        method: "GET",
+        headers: { "X-OTX-API-KEY": apiKey, Accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!res.ok) {
+        return { ok: false, detail: `AlienVault OTX API returned HTTP ${res.status}` };
+      }
+      const payload = await res.json();
+      return {
+        ok: true,
+        detail: `Authenticated to AlienVault OTX (${payload?.username || "account verified"})`,
+      };
+    }
+
+    const apiKey = process.env.SHODAN_API_KEY?.trim();
+    if (!apiKey) return { ok: false, detail: "Missing SHODAN_API_KEY" };
+
+    const res = await fetch(`https://api.shodan.io/api-info?key=${encodeURIComponent(apiKey)}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      return { ok: false, detail: `Shodan API returned HTTP ${res.status}` };
+    }
+    const payload = await res.json();
+    return {
+      ok: true,
+      detail: `Authenticated to Shodan (plan: ${payload?.plan || "unknown"}, credits: ${payload?.query_credits ?? "n/a"})`,
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    const key =
+      provider === "abuseipdb"
+        ? process.env.ABUSEIPDB_API_KEY?.trim()
+        : provider === "otx"
+          ? process.env.ALIENVAULT_OTX_API_KEY?.trim()
+          : process.env.SHODAN_API_KEY?.trim();
+    const sanitized = key ? raw.split(key).join("[REDACTED]") : raw;
+    return { ok: false, detail: sanitized };
   }
 }
 

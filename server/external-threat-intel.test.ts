@@ -1,6 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { cache } from "./cache";
-import { enrichThreatIntelligence } from "./external-threat-intel";
+import {
+  enrichThreatIntelligence,
+  queryAbuseIPDB,
+  verifyThreatIntelProvider,
+} from "./external-threat-intel";
 
 describe("External Threat Intelligence", () => {
   beforeEach(() => {
@@ -120,5 +124,109 @@ describe("External Threat Intelligence", () => {
       },
       { timeout: 20000 }
     );
+  });
+
+  describe("AbuseIPDB v2 GET client", () => {
+    const originalKey = process.env.ABUSEIPDB_API_KEY;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      if (originalKey === undefined) delete process.env.ABUSEIPDB_API_KEY;
+      else process.env.ABUSEIPDB_API_KEY = originalKey;
+    });
+
+    it("returns null without calling fetch when ABUSEIPDB_API_KEY is missing", async () => {
+      delete process.env.ABUSEIPDB_API_KEY;
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const res = await queryAbuseIPDB("1.2.3.4");
+      expect(res).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("sends GET request with query params and Key header and parses score", async () => {
+      process.env.ABUSEIPDB_API_KEY = "test-abuse-key";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: {
+              ipAddress: "198.51.100.42",
+              abuseConfidenceScore: 87,
+              usageType: "Data Center/Web Hosting/Transit",
+              lastReportedAt: "2026-12-25T10:00:00+00:00",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+
+      const res = await queryAbuseIPDB("198.51.100.42");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(url).toBe("https://api.abuseipdb.com/api/v2/check?ipAddress=198.51.100.42&maxAgeInDays=90");
+      expect(init?.method).toBe("GET");
+      expect(init?.body).toBeUndefined();
+      expect(init?.headers).toEqual({
+        Key: "test-abuse-key",
+        Accept: "application/json",
+      });
+      expect(res).toMatchObject({
+        ip: "198.51.100.42",
+        reputation: "malicious",
+        threatLevel: "critical",
+        threatType: "Data Center/Web Hosting/Transit",
+        sources: ["AbuseIPDB"],
+      });
+    });
+
+    it("maps suspicious and clean scores and handles non-OK responses", async () => {
+      process.env.ABUSEIPDB_API_KEY = "test-abuse-key";
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ data: { abuseConfidenceScore: 40 } }), { status: 200 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ data: { abuseConfidenceScore: 0 } }), { status: 200 })
+        )
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }));
+
+      expect(await queryAbuseIPDB("198.51.100.10")).toMatchObject({
+        reputation: "suspicious",
+        threatLevel: "medium",
+      });
+      expect(await queryAbuseIPDB("8.8.8.8")).toMatchObject({
+        reputation: "clean",
+        threatLevel: "low",
+      });
+      expect(await queryAbuseIPDB("198.51.100.11")).toBeNull();
+    });
+
+    it("verifyThreatIntelProvider checks AbuseIPDB without leaking the key", async () => {
+      process.env.ABUSEIPDB_API_KEY = "super-secret-abuse-key";
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            data: { abuseConfidenceScore: 0, usageType: "Reserved" },
+          }),
+          { status: 200 }
+        )
+      );
+
+      const res = await verifyThreatIntelProvider("abuseipdb");
+      expect(res.ok).toBe(true);
+      expect(res.detail).toContain("AbuseIPDB v2");
+      expect(res.detail).not.toContain("super-secret-abuse-key");
+    });
+
+    it("verifyThreatIntelProvider redacts keys from Shodan error messages", async () => {
+      process.env.SHODAN_API_KEY = "super-secret-shodan-key";
+      vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+        new Error("Request failed for https://api.shodan.io/api-info?key=super-secret-shodan-key")
+      );
+
+      const res = await verifyThreatIntelProvider("shodan");
+      expect(res.ok).toBe(false);
+      expect(res.detail).toContain("[REDACTED]");
+      expect(res.detail).not.toContain("super-secret-shodan-key");
+    });
   });
 });

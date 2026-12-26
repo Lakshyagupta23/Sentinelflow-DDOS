@@ -396,7 +396,7 @@ export const appRouter = router({
 
     test: adminProcedure
       .input(z.object({
-        provider: z.enum(["jira", "servicenow", "slack", "pagerduty", "splunk"]),
+        provider: z.enum(["jira", "servicenow", "slack", "pagerduty", "splunk", "abuseipdb", "otx", "shodan"]),
       }))
       .mutation(async ({ input }) => {
         const { integrationManager } = await import("./integrations/manager");

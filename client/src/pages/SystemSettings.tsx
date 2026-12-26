@@ -13,7 +13,16 @@ import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 
-const TESTABLE_PROVIDERS = new Set(["jira", "servicenow", "slack", "pagerduty", "splunk"]);
+const TESTABLE_PROVIDERS = new Set([
+  "jira",
+  "servicenow",
+  "slack",
+  "pagerduty",
+  "splunk",
+  "abuseipdb",
+  "otx",
+  "shodan",
+]);
 
 export default function SystemSettings() {
   const { user } = useAuth();
@@ -168,7 +177,7 @@ export default function SystemSettings() {
                         className="rounded-none font-mono text-[10px] uppercase border-[#c5a880]/30"
                         disabled={!it.configured || testMut.isPending}
                         onClick={() =>
-                          testMut.mutate({ provider: it.provider as "jira" | "servicenow" | "slack" | "pagerduty" | "splunk" })
+                          testMut.mutate({ provider: it.provider })
                         }
                       >
                         Test Live API

@@ -3,8 +3,11 @@ import { PagerDutyIntegration, createPagerDutyIntegration } from "./pagerduty";
 import { SplunkIntegration, createSplunkIntegration } from "./splunk";
 import { JiraIntegration, createJiraIntegration } from "./jira-real";
 import { ServiceNowIntegration, createServiceNowIntegration } from "./servicenow-real";
+import { verifyThreatIntelProvider } from "../external-threat-intel";
 
 export type IntegrationProvider = "slack" | "pagerduty" | "splunk" | "jira" | "servicenow";
+export type ThreatIntelProvider = "otx" | "shodan" | "abuseipdb";
+export type TestableProvider = IntegrationProvider | ThreatIntelProvider;
 
 export interface IntegrationDispatchResult {
   provider: IntegrationProvider;
@@ -12,8 +15,14 @@ export interface IntegrationDispatchResult {
   detail: string;
 }
 
+export interface IntegrationTestResult {
+  provider: TestableProvider;
+  status: "sent" | "skipped" | "failed";
+  detail: string;
+}
+
 export interface IntegrationStatus {
-  provider: IntegrationProvider | "otx" | "shodan" | "abuseipdb";
+  provider: TestableProvider;
   label: string;
   configured: boolean;
   missingEnvVars: string[];
@@ -256,7 +265,29 @@ export class IntegrationManager {
     );
   }
 
-  async testProvider(provider: IntegrationProvider): Promise<IntegrationDispatchResult> {
+  async testProvider(provider: TestableProvider): Promise<IntegrationTestResult> {
+    if (provider === "abuseipdb") {
+      if (!process.env.ABUSEIPDB_API_KEY?.trim()) {
+        return { provider, status: "skipped", detail: "Missing ABUSEIPDB_API_KEY" };
+      }
+      const res = await verifyThreatIntelProvider("abuseipdb");
+      return { provider, status: res.ok ? "sent" : "failed", detail: res.detail };
+    }
+    if (provider === "otx") {
+      if (!process.env.ALIENVAULT_OTX_API_KEY?.trim()) {
+        return { provider, status: "skipped", detail: "Missing ALIENVAULT_OTX_API_KEY" };
+      }
+      const res = await verifyThreatIntelProvider("otx");
+      return { provider, status: res.ok ? "sent" : "failed", detail: res.detail };
+    }
+    if (provider === "shodan") {
+      if (!process.env.SHODAN_API_KEY?.trim()) {
+        return { provider, status: "skipped", detail: "Missing SHODAN_API_KEY" };
+      }
+      const res = await verifyThreatIntelProvider("shodan");
+      return { provider, status: res.ok ? "sent" : "failed", detail: res.detail };
+    }
+
     const clients = this.getClients();
     try {
       if (provider === "jira") {

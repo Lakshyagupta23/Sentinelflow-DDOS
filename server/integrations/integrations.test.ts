@@ -162,4 +162,20 @@ describe("Real External Integrations (wired)", () => {
     expect(jira.configured).toBe(false);
     expect(jira.missingEnvVars).toEqual(["JIRA_USERNAME"]);
   });
+
+  it("IntegrationManager.testProvider returns honest skipped status for unconfigured threat-intel feeds", async () => {
+    const mgr = new IntegrationManager();
+    const abuse = await mgr.testProvider("abuseipdb");
+    expect(abuse).toEqual({
+      provider: "abuseipdb",
+      status: "skipped",
+      detail: "Missing ABUSEIPDB_API_KEY",
+    });
+    const otx = await mgr.testProvider("otx");
+    expect(otx.status).toBe("skipped");
+    expect(otx.detail).toContain("ALIENVAULT_OTX_API_KEY");
+    const shodan = await mgr.testProvider("shodan");
+    expect(shodan.status).toBe("skipped");
+    expect(shodan.detail).toContain("SHODAN_API_KEY");
+  });
 });
