@@ -11,6 +11,19 @@ vi.mock("../_core/urlSafety", () => ({
     return u;
   }),
   safeOutboundFetch: vi.fn(async (url: string, init: RequestInit) => {
+    if (url.includes("/rest/api/3/project/")) {
+      return {
+        status: 200,
+        ok: true,
+        text: JSON.stringify({
+          issueTypes: [
+            { name: "[System] Incident", subtask: false },
+            { name: "Task", subtask: false },
+            { name: "Sub-task", subtask: true },
+          ],
+        }),
+      };
+    }
     if (url.includes("api/3/issue") && !url.includes("/transitions") && !url.includes("/comment")) {
       return { status: 201, ok: true, text: JSON.stringify({ key: "SEC-42", id: "10042" }) };
     }
@@ -75,9 +88,12 @@ describe("Real External Integrations (wired)", () => {
     expect(res.key).toBe("SEC-42");
     expect(res.url).toBe("https://acme.atlassian.net/browse/SEC-42");
 
-    const [calledUrl, init] = vi.mocked(safeOutboundFetch).mock.calls[0];
+    const issueCall = vi.mocked(safeOutboundFetch).mock.calls.find(([u]) => String(u).endsWith("/rest/api/3/issue"))!;
+    expect(issueCall).toBeTruthy();
+    const [calledUrl, init] = issueCall;
     expect(calledUrl).toBe("https://acme.atlassian.net/rest/api/3/issue");
     const parsed = JSON.parse(String(init.body));
+    expect(parsed.fields.issuetype.name).toBe("[System] Incident");
     expect(parsed.fields.description.type).toBe("doc");
     expect(parsed.fields.description.version).toBe(1);
   });

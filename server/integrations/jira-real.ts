@@ -35,11 +35,49 @@ export class JiraIntegration {
   private config: JiraConfig;
   private baseUrl: string;
   private authHeader: string;
+  private cachedIssueTypes: string[] | null = null;
 
   constructor(config: JiraConfig) {
     this.config = config;
     this.baseUrl = config.url.replace(/\/+$/, "");
     this.authHeader = `Basic ${Buffer.from(`${config.username}:${config.apiToken}`).toString("base64")}`;
+  }
+
+  private async resolveIssueType(severity: string): Promise<string> {
+    const override = process.env.JIRA_ISSUE_TYPE?.trim();
+    if (override) return override;
+
+    if (!this.cachedIssueTypes) {
+      try {
+        const res = await safeOutboundFetch(
+          `${this.baseUrl}/rest/api/3/project/${encodeURIComponent(this.config.projectKey)}`,
+          {
+            method: "GET",
+            headers: { Authorization: this.authHeader, Accept: "application/json" },
+          },
+          { timeoutMs: 8000, maxResponseBytes: 65536 }
+        );
+        if (res.ok) {
+          const data = JSON.parse(res.text) as { issueTypes?: Array<{ name: string; subtask?: boolean }> };
+          this.cachedIssueTypes = (data.issueTypes ?? []).filter((t) => !t.subtask).map((t) => t.name);
+        }
+      } catch {
+        this.cachedIssueTypes = null;
+      }
+    }
+
+    const preferred =
+      severity === "critical" || severity === "high"
+        ? ["[System] Incident", "Incident", "Bug", "Task"]
+        : ["Task", "[System] Service request", "[System] Incident", "Bug"];
+
+    if (this.cachedIssueTypes?.length) {
+      const match = preferred.find((name) => this.cachedIssueTypes!.includes(name));
+      if (match) return match;
+      return this.cachedIssueTypes[0];
+    }
+
+    return preferred[0];
   }
 
   async createIncident(
@@ -48,7 +86,7 @@ export class JiraIntegration {
     description: string,
     sourceIp: string
   ): Promise<JiraIncident> {
-    const issueType = this.mapSeverityToIssueType(severity);
+    const issueType = await this.resolveIssueType(severity);
     const body = {
       fields: {
         project: { key: this.config.projectKey },
@@ -153,16 +191,6 @@ export class JiraIntegration {
       return { ok: false, detail: `HTTP ${response.status}: ${response.text.slice(0, 160)}` };
     }
     return { ok: true, detail: `Authenticated to ${this.baseUrl} (project ${this.config.projectKey})` };
-  }
-
-  private mapSeverityToIssueType(severity: string): string {
-    const mapping: Record<string, string> = {
-      critical: "Bug",
-      high: "Bug",
-      medium: "Task",
-      low: "Task",
-    };
-    return mapping[severity] || "Task";
   }
 
   private mapSeverityToPriority(severity: string): string {
