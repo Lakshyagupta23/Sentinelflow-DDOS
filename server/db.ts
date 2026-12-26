@@ -275,17 +275,47 @@ export async function createMitigationRule(rule: typeof mitigationRules.$inferIn
   const db = await getDb();
   if (!db) return null;
   
-  return await db.insert(mitigationRules).values(rule);
+  const res = await db.insert(mitigationRules).values(rule);
+  invalidateIngressRulesCache();
+  return res;
 }
 
 export async function toggleMitigationRule(ruleId: string, isActive: boolean) {
   const db = await getDb();
   if (!db) return null;
   
-  return await db
+  const res = await db
     .update(mitigationRules)
     .set({ isActive, updatedAt: new Date() })
     .where(eq(mitigationRules.ruleId, ruleId));
+  invalidateIngressRulesCache();
+  return res;
+}
+
+export async function deleteMitigationRule(ruleId: string) {
+  const db = await getDb();
+  if (!db) return null;
+
+  const res = await db
+    .delete(mitigationRules)
+    .where(eq(mitigationRules.ruleId, ruleId));
+  invalidateIngressRulesCache();
+  return res;
+}
+
+let _ingressRulesCache: { rules: Array<typeof mitigationRules.$inferSelect>; expiresAt: number } | null = null;
+
+export function invalidateIngressRulesCache() {
+  _ingressRulesCache = null;
+}
+
+export async function getCachedActiveIngressRules() {
+  if (_ingressRulesCache && Date.now() < _ingressRulesCache.expiresAt) {
+    return _ingressRulesCache.rules;
+  }
+  const rules = await getActiveMitigationRules();
+  _ingressRulesCache = { rules, expiresAt: Date.now() + 10_000 };
+  return rules;
 }
 
 // ============ Alert Config Queries ============
@@ -305,6 +335,35 @@ export async function createAlertConfig(config: typeof alertConfigs.$inferInsert
   if (!db) return null;
   
   return await db.insert(alertConfigs).values(config);
+}
+
+export async function toggleAlertConfig(configId: number, userId: number, isAdmin: boolean, isEnabled: boolean) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existing = await db.select().from(alertConfigs).where(eq(alertConfigs.id, configId)).limit(1);
+  if (!existing[0]) return null;
+  if (existing[0].userId !== userId && !isAdmin) {
+    throw new Error("FORBIDDEN");
+  }
+  await db
+    .update(alertConfigs)
+    .set({ isEnabled, updatedAt: new Date() })
+    .where(eq(alertConfigs.id, configId));
+  return { id: configId, isEnabled };
+}
+
+export async function deleteAlertConfig(configId: number, userId: number, isAdmin: boolean) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existing = await db.select().from(alertConfigs).where(eq(alertConfigs.id, configId)).limit(1);
+  if (!existing[0]) return null;
+  if (existing[0].userId !== userId && !isAdmin) {
+    throw new Error("FORBIDDEN");
+  }
+  await db.delete(alertConfigs).where(eq(alertConfigs.id, configId));
+  return { success: true, id: configId };
 }
 
 // ============ Audit Log Queries ============
@@ -483,6 +542,21 @@ export async function getSystemSettingsMap() {
   }
 }
 
+let _settingsCache: { data: Record<string, any>; expiresAt: number } | null = null;
+
+export function invalidateSystemSettingsCache() {
+  _settingsCache = null;
+}
+
+export async function getCachedSystemSettings(): Promise<Record<string, any>> {
+  if (_settingsCache && Date.now() < _settingsCache.expiresAt) {
+    return _settingsCache.data;
+  }
+  const data = await getSystemSettingsMap();
+  _settingsCache = { data, expiresAt: Date.now() + 10_000 };
+  return data;
+}
+
 export async function upsertSystemSettings(values: Record<string, any>, updatedBy: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -492,6 +566,7 @@ export async function upsertSystemSettings(values: Record<string, any>, updatedB
     .insert(systemSettings)
     .values({ key: "platform_config", value: next, updatedBy })
     .onDuplicateKeyUpdate({ set: { value: next, updatedBy, updatedAt: new Date() } });
+  invalidateSystemSettingsCache();
   return next;
 }
 
@@ -615,6 +690,9 @@ export async function getPublicPlatformStatus() {
     mlStatus = "offline";
   }
 
+  const { getHealthChecker } = await import("./monitoring/health");
+  const health = getHealthChecker().getHealthStatus();
+
   const data = {
     dbConnected,
     mlStatus,
@@ -623,6 +701,11 @@ export async function getPublicPlatformStatus() {
     attackCount,
     activeRuleCount,
     metricCount,
+    uptimeSec: health.uptime,
+    memoryUsagePct: health.checks.system.memoryUsage,
+    apiAvgLatencyMs: health.checks.api.avgLatency,
+    apiErrorRate: health.checks.api.errorRate,
+    wsConnections: health.checks.websocket.activeConnections,
   };
   _publicStatusCache = { data, expiresAt: Date.now() + 15_000 };
   return data;

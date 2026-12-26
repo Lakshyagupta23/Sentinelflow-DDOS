@@ -99,6 +99,13 @@ def train_model():
     model_path = os.path.join(os.path.dirname(__file__), "model.joblib")
     joblib.dump(model, model_path)
     print(f"Model saved successfully to {model_path}")
+    return {
+        "normal_samples": len(df_normal),
+        "anomalous_samples": len(df_anomalous),
+        "contamination": round(float(contamination), 4),
+        "normal_accuracy_train": round(float(normal_accuracy), 4),
+        "anomaly_detection_rate_train": round(float(anomaly_detection_rate), 4),
+    }
 
 if __name__ == "__main__":
     train_model()

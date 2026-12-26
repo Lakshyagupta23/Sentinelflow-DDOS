@@ -183,61 +183,121 @@ export function verifySignature(
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+export interface WebhookDeliveryResult {
+  deliveryId: string;
+  status: "success" | "failed";
+  statusCode: number | null;
+  response: string;
+  retryCount: number;
+}
+
 export async function deliverWebhook(
   webhookId: string,
   eventType: string,
-  payload: Record<string, any>
-): Promise<void> {
+  payload: Record<string, any>,
+  options: { force?: boolean } = {}
+): Promise<WebhookDeliveryResult | null> {
   const db = await getDb();
-  if (!db) return;
-  
+  if (!db) return null;
+
   const webhook = await getWebhook(webhookId);
-  if (!webhook || !webhook.isActive) return;
+  if (!webhook || !webhook.isActive) return null;
 
-  if (!webhook.events.includes(eventType)) return;
+  if (!options.force && !webhook.events.includes(eventType)) return null;
 
-  const payloadStr = JSON.stringify(payload);
+  const payloadStr = JSON.stringify({ event: eventType, data: payload, sentAt: new Date().toISOString() });
   const signature = generateSignature(payloadStr, webhook.secret);
-
   const deliveryId = `del_${crypto.randomBytes(8).toString("hex")}`;
 
-  try {
-    const safeUrl = await assertSafeWebhookUrl(webhook.url);
-    const response = await fetch(safeUrl.toString(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Webhook-Signature": signature,
-        "X-Webhook-ID": webhookId,
-        "X-Event-Type": eventType,
-      },
-      body: payloadStr,
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
+  // Honor retryPolicy with capped exponential backoff so HTTP requests never hang indefinitely
+  const maxRetries = Math.min(Math.max(0, webhook.retryPolicy?.maxRetries ?? 0), 3);
+  const baseDelayMs = Math.min(Math.max(100, webhook.retryPolicy?.retryDelayMs ?? 250), 2000);
+  const backoff = Math.min(Math.max(1, webhook.retryPolicy?.backoffMultiplier ?? 2), 3);
 
-    const responseText = (await response.text()).slice(0, 4096);
-    await db.insert(webhookDeliveries).values({
-      deliveryId,
-      webhookId: webhook.id,
-      eventType,
-      payload,
-      status: response.ok ? "success" : "failed",
-      statusCode: response.status,
-      response: responseText,
-      retryCount: 0,
-    });
-  } catch (error) {
-    await db.insert(webhookDeliveries).values({
-      deliveryId,
-      webhookId: webhook.id,
-      eventType,
-      payload,
-      status: "failed",
-      response: error instanceof Error ? error.message : "Unknown error",
-      retryCount: 0,
-    });
+  let attempt = 0;
+  let lastStatus: number | null = null;
+  let lastResponse = "";
+  let succeeded = false;
+
+  for (attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const safeUrl = await assertSafeWebhookUrl(webhook.url);
+      const response = await fetch(safeUrl.toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Webhook-Signature": signature,
+          "X-Webhook-ID": webhookId,
+          "X-Event-Type": eventType,
+        },
+        body: payloadStr,
+        redirect: "manual",
+        signal: AbortSignal.timeout(6000),
+      });
+
+      lastStatus = response.status;
+      lastResponse = (await response.text()).slice(0, 4096);
+      if (response.ok) {
+        succeeded = true;
+        break;
+      }
+      // Do not retry 4xx client errors except 429
+      if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+        break;
+      }
+    } catch (error) {
+      lastStatus = null;
+      lastResponse = error instanceof Error ? error.message : "Unknown error";
+      // Do not retry SSRF policy blocks
+      if (/Webhook URLs|not permitted|blocked IP|Invalid webhook/i.test(lastResponse)) {
+        break;
+      }
+    }
+
+    if (attempt < maxRetries) {
+      const delay = Math.min(baseDelayMs * Math.pow(backoff, attempt), 4000);
+      await new Promise((r) => setTimeout(r, delay));
+    }
   }
+
+  const finalStatus: "success" | "failed" = succeeded ? "success" : "failed";
+  const retryCount = Math.max(0, attempt - (succeeded ? 0 : 1));
+
+  await db.insert(webhookDeliveries).values({
+    deliveryId,
+    webhookId: webhook.id,
+    eventType,
+    payload,
+    status: finalStatus,
+    statusCode: lastStatus,
+    response: lastResponse,
+    retryCount,
+  });
+
+  return {
+    deliveryId,
+    status: finalStatus,
+    statusCode: lastStatus,
+    response: lastResponse,
+    retryCount,
+  };
+}
+
+export async function testWebhook(webhookId: string): Promise<WebhookDeliveryResult> {
+  const result = await deliverWebhook(
+    webhookId,
+    "webhook_test",
+    {
+      source: "SentinelFlow",
+      message: "Live webhook connectivity test from SentinelFlow Webhook Management.",
+      timestamp: new Date().toISOString(),
+    },
+    { force: true }
+  );
+  if (!result) {
+    throw new Error("Webhook not found or inactive");
+  }
+  return result;
 }
 
 export async function getWebhookDeliveries(webhookId: string, limit = 50) {

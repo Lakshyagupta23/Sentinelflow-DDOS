@@ -247,11 +247,20 @@ export class IntegrationManager {
     startTime: string;
     protocol?: string;
     port?: number;
+    excludeProviders?: IntegrationProvider[];
   }): Promise<IntegrationDispatchResult[]> {
+    const excluded = new Set(attackData.excludeProviders ?? []);
     const providers: IntegrationProvider[] = ["slack", "pagerduty", "splunk", "jira", "servicenow"];
     return Promise.all(
-      providers.map((provider) =>
-        this.dispatchToProvider(provider, {
+      providers.map((provider) => {
+        if (excluded.has(provider)) {
+          return Promise.resolve<IntegrationDispatchResult>({
+            provider,
+            status: "skipped",
+            detail: `Disabled by System Settings (${provider})`,
+          });
+        }
+        return this.dispatchToProvider(provider, {
           attackId: attackData.attackId,
           type: attackData.type,
           severity: attackData.severity,
@@ -260,8 +269,8 @@ export class IntegrationManager {
           trafficVolume: attackData.trafficVolume ?? 0,
           packetRate: attackData.packetRate,
           description: `Automated alert from SentinelFlow (${attackData.type}, started ${attackData.startTime}).`,
-        })
-      )
+        });
+      })
     );
   }
 

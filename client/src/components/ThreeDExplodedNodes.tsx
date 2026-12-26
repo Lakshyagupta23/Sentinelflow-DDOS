@@ -17,25 +17,24 @@ export default function ThreeDExplodedNodes() {
   const scrollProgressRef = useRef(0);
   const mousePosRef = useRef({ x: -1000, y: -1000 });
 
-  // Nodes definition representing the SentinelFlow security nodes
+  // Nodes representing the actual SentinelFlow 4-tier architecture (no fictional IPs or hardware)
   const nodes: Node3D[] = [
-    { id: "core", name: "SENTINEL COGNITIVE CORE", x: 0, y: 0, z: 0, type: "core", ip: "10.0.0.1", details: "Real-time supervised & unsupervised anomaly detection module." },
-    { id: "edge1", name: "EDGE GATEWAY [US-EAST]", x: -120, y: -70, z: 50, type: "edge", ip: "162.254.204.1", details: "Filtering layer 3/4 volumetric packets at connection ingress." },
-    { id: "edge2", name: "EDGE GATEWAY [EU-CENTRAL]", x: 120, y: -50, z: -50, type: "edge", ip: "162.254.205.14", details: "Intercepting protocol-based DNS/NTP reflection query metrics." },
-    { id: "mit1", name: "HYDRA MITIGATION SCRUBBER", x: -80, y: 90, z: -80, type: "mitigation", ip: "10.0.8.20", details: "Injecting hardware rate-limit filters and dynamic CAPTCHA rules." },
-    { id: "db1", name: "MIGRATION STORAGE LOGS", x: 80, y: 80, z: 80, type: "db", ip: "10.0.12.5", details: "Drizzle ORM transactional audit log storage & statistics database." },
-    { id: "mon1", name: "ANOMALY DETECTION DAEMON", x: 0, y: -130, z: 20, type: "monitoring", ip: "127.0.0.1", details: "Express background daemon checking ML-service pipeline health." },
+    { id: "ui", name: "REACT 19 SOC DASHBOARD", x: -120, y: -70, z: 50, type: "edge", ip: "TIER 1 / HTTPS", details: "Vite SPA, Recharts telemetry, RBAC views & CSV exports." },
+    { id: "api", name: "EXPRESS + tRPC v11 API", x: 0, y: 0, z: 0, type: "core", ip: "TIER 2 / NODE.JS", details: "Auth, RBAC, WS streams, ingress rules & event dispatcher." },
+    { id: "ml", name: "FASTAPI ISOLATION FOREST", x: 120, y: -50, z: -50, type: "monitoring", ip: "TIER 3 / PYTHON", details: "Single-pass NumPy iForest (150 trees) over 6 traffic features." },
+    { id: "db", name: "TIDB / MYSQL PERSISTENCE", x: -80, y: 90, z: -80, type: "db", ip: "TIER 4 / DRIZZLE", details: "Normalized attacks, metrics, rules, playbooks & audit logs." },
+    { id: "ext", name: "LIVE SOC INTEGRATIONS", x: 80, y: 80, z: 80, type: "mitigation", ip: "OUTBOUND / HTTPS", details: "SSRF-checked Jira, Slack, AbuseIPDB, OTX & HMAC webhooks." },
+    { id: "probe", name: "HOST TELEMETRY PROBE", x: 0, y: -130, z: 20, type: "edge", ip: "INGEST / X-API-KEY", details: "Windows adapter bytes, live TCP SYN ratio & IP entropy." },
   ];
 
-  // Connection pipelines
+  // Connection pipelines matching real runtime data flow
   const connections = [
-    { from: "edge1", to: "core" },
-    { from: "edge2", to: "core" },
-    { from: "core", to: "mit1" },
-    { from: "core", to: "db1" },
-    { from: "mon1", to: "core" },
-    { from: "edge1", to: "mon1" },
-    { from: "edge2", to: "mon1" },
+    { from: "ui", to: "api" },
+    { from: "probe", to: "api" },
+    { from: "api", to: "ml" },
+    { from: "api", to: "db" },
+    { from: "api", to: "ext" },
+    { from: "ui", to: "ext" },
   ];
 
   useEffect(() => {

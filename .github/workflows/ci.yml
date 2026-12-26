@@ -1,0 +1,48 @@
+name: SentinelFlow CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  node-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+
+  python-ml-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r ml-service/requirements.txt
+      - run: python -m py_compile live-traffic-probe.py ml-service/ml_service.py ml-service/train_model.py
+      - run: |
+          python -c "
+          import sys
+          sys.path.insert(0, 'ml-service')
+          import ml_service as ms
+          assert ms.health()['model_loaded'] is True
+          assert ms.model_info()['inference_mode'] == 'single_pass_numpy'
+          normal = ms.predict(ms.TrafficFeatures(trafficVolume=4.25, requestRate=145.0, tcp_syn_ratio=0.04, udp_ratio=0.03, http_ratio=0.58, ip_entropy=4.12))
+          attack = ms.predict(ms.TrafficFeatures(trafficVolume=150.0, requestRate=9000.0, tcp_syn_ratio=0.05, udp_ratio=0.05, http_ratio=0.45, ip_entropy=1.2))
+          assert normal['anomaly'] is False
+          assert attack['anomaly'] is True
+          print('ML_CI_OK', normal['score'], attack['score'])
+          "

@@ -4,7 +4,6 @@ import { createServer } from "http";
 import net from "net";
 import { z } from "zod";
 import { nanoid } from "nanoid";
-import { eq, and } from "drizzle-orm";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerAuthRoutes } from "./oauth";
 import { appRouter } from "../routers";
@@ -15,12 +14,13 @@ import { getSwaggerUIHtml, getReDocHtml } from "../swagger-ui";
 import { realtimeServer } from "../websocket";
 import { startAnomalyDetector, stopAnomalyDetector } from "../monitoring/anomaly-detector";
 import { RateLimiter, getClientIp as getHeaderClientIp } from "../middleware/rate-limit";
+import { getMetricsCollector } from "../monitoring/metrics";
+import { getHealthChecker } from "../monitoring/health";
+import { dispatchSecurityEvent } from "../event-dispatcher";
+import { sdk } from "./sdk";
 import { ENV } from "./env";
 import { safeEqual } from "./password";
 import * as db from "../db";
-import { executePlaybook } from "../playbook-engine-db";
-import { integrationManager } from "../integrations/manager";
-import { playbooks, playbookAutomations } from "../../drizzle/schema";
 
 const telemetryPayloadSchema = z
   .object({
@@ -41,6 +41,82 @@ const telemetryPayloadSchema = z
 
 const ingestLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
 const trpcLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 300 });
+const dynamicRuleLimiters = new Map<string, { max: number; limiter: RateLimiter }>();
+
+function matchesIpTarget(clientIp: string, target: string): boolean {
+  const ip = clientIp.trim();
+  const rule = target.trim();
+  if (!ip || !rule) return false;
+  if (ip === rule) return true;
+  if (!rule.includes("/")) return false;
+  const [subnet, bitsRaw] = rule.split("/");
+  const bits = Number(bitsRaw);
+  if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  const toInt = (addr: string) => {
+    const parts = addr.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return null;
+    return (((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3]) >>> 0;
+  };
+  const a = toInt(ip);
+  const b = toInt(subnet);
+  if (a === null || b === null) return false;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (a & mask) === (b & mask);
+}
+
+async function enforceIngressMitigation(
+  req: express.Request,
+  res: express.Response,
+  scope: "ingest" | "api"
+): Promise<boolean> {
+  const clientIp = getHeaderClientIp(req.headers) || req.socket.remoteAddress || "unknown";
+  const countryHeader = String(req.headers["cf-ipcountry"] || req.headers["x-country-code"] || "").trim().toUpperCase();
+  const reqPath = req.originalUrl || req.url;
+
+  try {
+    const rules = await db.getCachedActiveIngressRules();
+    for (const rule of rules) {
+      if (rule.type === "ip_block" && matchesIpTarget(clientIp, rule.target)) {
+        res.status(403).json({ error: "Blocked by active SentinelFlow IP block rule", ruleId: rule.ruleId });
+        return false;
+      }
+      if (rule.type === "geo_block" && countryHeader && countryHeader === rule.target.trim().toUpperCase()) {
+        res.status(403).json({ error: "Blocked by active SentinelFlow geographic block rule", ruleId: rule.ruleId });
+        return false;
+      }
+      if (rule.type === "rate_limit" && rule.threshold && rule.threshold > 0) {
+        const applies = rule.target === "global-policy" || rule.target === "*" || reqPath.includes(rule.target);
+        if (applies) {
+          let entry = dynamicRuleLimiters.get(rule.ruleId);
+          if (!entry || entry.max !== rule.threshold) {
+            entry?.limiter.destroy();
+            entry = {
+              max: rule.threshold,
+              limiter: new RateLimiter({ windowMs: 60_000, maxRequests: rule.threshold }),
+            };
+            dynamicRuleLimiters.set(rule.ruleId, entry);
+          }
+          const check = await entry.limiter.isAllowed(clientIp, `${scope}:${rule.ruleId}`);
+          if (!check.allowed) {
+            res.status(429).json({ error: "Rate limited by active SentinelFlow rule", ruleId: rule.ruleId });
+            return false;
+          }
+        }
+      }
+    }
+
+    if (scope === "ingest") {
+      const settings = await db.getCachedSystemSettings();
+      if (settings.maintenanceMode === true) {
+        res.status(503).json({ error: "Platform is in maintenance mode" });
+        return false;
+      }
+    }
+  } catch (err) {
+    console.warn("[Ingress] Rule enforcement check skipped:", err instanceof Error ? err.message : err);
+  }
+  return true;
+}
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -80,16 +156,48 @@ async function startServer() {
 
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ limit: "1mb", extended: true }));
+
+  // Live API latency & error-rate telemetry collection (real MetricsCollector)
+  const metricsCollector = getMetricsCollector();
+  app.use("/api", (req, res, next) => {
+    const start = performance.now();
+    res.on("finish", () => {
+      metricsCollector.recordApiRequest(performance.now() - start, res.statusCode < 500);
+    });
+    next();
+  });
+
   registerAuthRoutes(app);
 
-  // Real platform health endpoint (cached 15s, DB + ML service status, no secrets)
+  // Real platform health endpoint (cached 15s, DB + ML + runtime metrics, no secrets)
   app.get("/api/health", async (_req, res) => {
     const status = await db.getPublicPlatformStatus();
     res.status(status.dbConnected ? 200 : 503).json(status);
   });
 
-  // Real authenticated telemetry ingestion endpoint (scores via ML, persists to DB, broadcasts WS, triggers playbooks & integrations)
+  // Admin-only live runtime metrics endpoint
+  app.get("/api/metrics", async (req, res) => {
+    try {
+      const user = await sdk.authenticateRequest(req);
+      if (user.role !== "admin") {
+        res.status(403).json({ error: "Admin access required" });
+        return;
+      }
+      res.json({
+        health: getHealthChecker().getHealthStatus(),
+        metrics: metricsCollector.getSummary(),
+      });
+    } catch {
+      res.status(401).json({ error: "Authentication required" });
+    }
+  });
+
+  // Real authenticated telemetry ingestion endpoint (enforces ingress mitigation, scores via ML, persists to DB, broadcasts WS, runs alert rules, webhooks & playbooks)
   app.post("/api/ingest/telemetry", async (req, res) => {
+    if (!(await enforceIngressMitigation(req, res, "ingest"))) {
+      return;
+    }
+
     const clientIp = getHeaderClientIp(req.headers) || req.socket.remoteAddress || "unknown";
     const limitCheck = await ingestLimiter.isAllowed(clientIp, "/api/ingest/telemetry");
     if (!limitCheck.allowed) {
@@ -169,7 +277,7 @@ async function startServer() {
       });
 
       let createdAttackId: string | null = null;
-      let integrationResults: unknown[] = [];
+      let dispatchSummary: unknown = null;
 
       if (prediction?.anomaly) {
         createdAttackId = `atk_${nanoid(10)}`;
@@ -191,6 +299,7 @@ async function startServer() {
           peakTraffic: t.trafficVolume.toFixed(2),
           startTime: new Date(),
         });
+        metricsCollector.recordAttackDetected();
         const insertedRow = Array.isArray(attackInsert) ? attackInsert[0] : attackInsert;
         const attackDbId = (insertedRow as { insertId?: number } | undefined)?.insertId;
 
@@ -216,48 +325,25 @@ async function startServer() {
           startTime: new Date().toISOString(),
         });
 
-        integrationResults = await integrationManager.notifyAttack({
+        dispatchSummary = await dispatchSecurityEvent({
+          eventType: "attack_detected",
+          organizationId: t.organizationId,
           attackId: createdAttackId,
           type: attackType,
           severity,
           sourceIp: t.sourceIp ?? "unknown",
-          targetIp: t.destinationUrl ?? "ingested-telemetry",
-          packetRate: t.requestRate,
+          destinationUrl: t.destinationUrl ?? "ingested-telemetry",
           trafficVolume: t.trafficVolume,
-          startTime: new Date().toISOString(),
+          requestRate: t.requestRate,
+          sourceCountry: t.sourceCountry,
         });
-
-        const database = await db.getDb();
-        if (database) {
-          const autoPlaybooks = await database
-            .select({ playbookId: playbooks.playbookId, trigger: playbookAutomations.trigger })
-            .from(playbooks)
-            .innerJoin(playbookAutomations, eq(playbooks.id, playbookAutomations.playbookId))
-            .where(and(eq(playbooks.organizationId, t.organizationId), eq(playbooks.isActive, true)));
-
-          for (const pb of autoPlaybooks) {
-            if ((pb.trigger as any)?.type === "attack_detected") {
-              await executePlaybook(pb.playbookId, createdAttackId, {
-                attackId: createdAttackId,
-                type: attackType,
-                severity,
-                sourceIp: t.sourceIp,
-                destinationUrl: t.destinationUrl,
-                trafficVolume: t.trafficVolume,
-                requestRate: t.requestRate,
-              }).catch((err) => {
-                console.error(`[Ingest] Playbook ${pb.playbookId} failed:`, err);
-              });
-            }
-          }
-        }
       }
 
       res.status(201).json({
         ok: true,
         prediction: prediction ?? { status: "ml_unavailable" },
         attackId: createdAttackId,
-        integrations: integrationResults,
+        dispatch: dispatchSummary,
       });
     } catch (error) {
       console.error("[Ingest] Failed to process telemetry:", error);
@@ -280,10 +366,13 @@ async function startServer() {
     res.send(getReDocHtml("/api/openapi.json"));
   });
 
-  // tRPC API with rate limiting
+  // tRPC API with ingress mitigation enforcement + rate limiting
   app.use(
     "/api/trpc",
     async (req, res, next) => {
+      if (!(await enforceIngressMitigation(req, res, "api"))) {
+        return;
+      }
       const clientIp = getHeaderClientIp(req.headers) || req.socket.remoteAddress || "unknown";
       const limitCheck = await trpcLimiter.isAllowed(clientIp, "/api/trpc");
       if (!limitCheck.allowed) {

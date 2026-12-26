@@ -11,6 +11,8 @@ const COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e"];
 
 export default function ExecutiveSummary() {
   const attacksQuery = trpc.attacks.list.useQuery({ limit: 100 });
+  const monitoringQuery = trpc.monitoring.summary.useQuery(undefined, { refetchInterval: 30000 });
+  const mon = monitoringQuery.data;
   const totalAttacks = attacksQuery.data?.length || 0;
 
   const attackData = attacksQuery.data?.map((a: any) => ({
@@ -77,8 +79,10 @@ By Type:
 
 === PERFORMANCE METRICS ===
 Average Resolution Time: ${avgResolutionTime !== null ? `${avgResolutionTime.toFixed(2)} minutes` : "N/A"}
-System Uptime: Not monitored by this deployment
-Detection Accuracy: Not measured (no ground-truth labels)
+Process Uptime: ${mon ? `${mon.health.uptime}s (${mon.health.status})` : "N/A"}
+API Avg Latency: ${mon ? `${mon.metrics.apiMetrics.avgLatency}ms (error rate ${mon.metrics.apiMetrics.errorRate.toFixed(2)}%)` : "N/A"}
+Webhook Deliveries: ${mon ? `${mon.metrics.webhookMetrics.deliveries} ok / ${mon.metrics.webhookMetrics.failures} failed` : "N/A"}
+ML Model Baseline: Synthetic IsolationForest (not yet evaluated on labeled production flows)
 
 === RECOMMENDATIONS ===
 1. Increase rate limiting thresholds for high-traffic endpoints
@@ -110,6 +114,48 @@ Detection Accuracy: Not measured (no ground-truth labels)
             Export Report
           </Button>
         </div>
+
+        {/* Live Runtime Health Row */}
+        {mon && (
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <Card className="card-elevated">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-mono uppercase text-muted-foreground">Process Uptime</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono text-[#c5a880]">{Math.floor(mon.health.uptime / 60)}m {mon.health.uptime % 60}s</div>
+                <p className="text-[11px] font-mono text-muted-foreground mt-1">Status: {mon.health.status} · Heap {mon.health.checks.system.memoryUsage}%</p>
+              </CardContent>
+            </Card>
+            <Card className="card-elevated">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-mono uppercase text-muted-foreground">API Avg Latency</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono text-[#c5a880]">{mon.metrics.apiMetrics.avgLatency} ms</div>
+                <p className="text-[11px] font-mono text-muted-foreground mt-1">{mon.metrics.apiMetrics.requests} reqs · {mon.metrics.apiMetrics.errorRate.toFixed(1)}% 5xx</p>
+              </CardContent>
+            </Card>
+            <Card className="card-elevated">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-mono uppercase text-muted-foreground">WebSockets &amp; ML</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono text-[#c5a880]">{mon.platform.mlStatus.toUpperCase()}</div>
+                <p className="text-[11px] font-mono text-muted-foreground mt-1">{mon.platform.wsConnections} active WS · model {mon.platform.mlModelLoaded ? "loaded" : "offline"}</p>
+              </CardContent>
+            </Card>
+            <Card className="card-elevated">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-mono uppercase text-muted-foreground">Webhook Delivery</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold font-mono text-[#c5a880]">{mon.metrics.webhookMetrics.deliveries} / {mon.metrics.webhookMetrics.deliveries + mon.metrics.webhookMetrics.failures}</div>
+                <p className="text-[11px] font-mono text-muted-foreground mt-1">Succeeded since server boot</p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
 
         {/* Key Metrics */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

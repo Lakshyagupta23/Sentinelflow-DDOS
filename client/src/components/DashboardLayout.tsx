@@ -29,24 +29,24 @@ import { DashboardLayoutSkeleton } from './DashboardLayoutSkeleton';
 import { Button } from "./ui/button";
 
 const menuItems = [
-  { icon: LayoutDashboard, label: "Dashboard", path: "/" },
-  { icon: AlertTriangle, label: "Attack Forensics", path: "/forensics" },
-  { icon: Zap, label: "Mitigation Controls", path: "/mitigation" },
-  { icon: Shield, label: "Alerts & Notifications", path: "/alerts" },
-  { icon: BarChart3, label: "Executive Summary", path: "/summary" },
-  { icon: FileText, label: "Audit Logs", path: "/audit" },
-  { icon: Activity, label: "Real-Time Updates", path: "/realtime" },
-  { icon: Zap, label: "Attack Playbooks", path: "/playbooks" },
-  { icon: Filter, label: "Playbook Builder", path: "/playbook-builder" },
-  { icon: Building2, label: "Organizations", path: "/organizations" },
-  { icon: Users, label: "Teams", path: "/teams" },
-  { icon: Settings, label: "Webhooks", path: "/webhooks" },
-  { icon: BarChart3, label: "Analytics", path: "/analytics" },
-  { icon: Filter, label: "Alert Rules Builder", path: "/alert-rules" },
-  { icon: TrendingUp, label: "Threat Intelligence", path: "/threat-intelligence" },
-  { icon: Bell, label: "Notifications", path: "/notifications" },
-  { icon: Users, label: "User Management", path: "/users" },
-  { icon: Settings, label: "System Settings", path: "/settings" },
+  { icon: LayoutDashboard, label: "Dashboard", path: "/", adminOnly: false },
+  { icon: AlertTriangle, label: "Attack Forensics", path: "/forensics", adminOnly: false },
+  { icon: Zap, label: "Mitigation Controls", path: "/mitigation", adminOnly: false },
+  { icon: Shield, label: "Alerts & Notifications", path: "/alerts", adminOnly: false },
+  { icon: BarChart3, label: "Executive Summary", path: "/summary", adminOnly: false },
+  { icon: FileText, label: "Audit Logs", path: "/audit", adminOnly: true },
+  { icon: Activity, label: "Real-Time Updates", path: "/realtime", adminOnly: false },
+  { icon: Zap, label: "Attack Playbooks", path: "/playbooks", adminOnly: false },
+  { icon: Filter, label: "Playbook Builder", path: "/playbook-builder", adminOnly: false },
+  { icon: Building2, label: "Organizations", path: "/organizations", adminOnly: false },
+  { icon: Users, label: "Teams", path: "/teams", adminOnly: false },
+  { icon: Settings, label: "Webhooks", path: "/webhooks", adminOnly: true },
+  { icon: BarChart3, label: "Analytics", path: "/analytics", adminOnly: false },
+  { icon: Filter, label: "Alert Rules Builder", path: "/alert-rules", adminOnly: false },
+  { icon: TrendingUp, label: "Threat Intelligence", path: "/threat-intelligence", adminOnly: false },
+  { icon: Bell, label: "Notifications", path: "/notifications", adminOnly: false },
+  { icon: Users, label: "User Management", path: "/users", adminOnly: true },
+  { icon: Settings, label: "System Settings", path: "/settings", adminOnly: true },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
@@ -214,7 +214,9 @@ function DashboardLayoutContent({
 
           <SidebarContent className="gap-0 py-2">
             <SidebarMenu className="px-2 py-1">
-              {menuItems.map(item => {
+              {menuItems
+                .filter(item => !item.adminOnly || user?.role === "admin")
+                .map(item => {
                 const isActive = location === item.path;
                 return (
                   <SidebarMenuItem key={item.path}>

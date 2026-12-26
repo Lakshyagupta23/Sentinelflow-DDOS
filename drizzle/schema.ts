@@ -247,6 +247,7 @@ export const threatIntelligence = mysqlTable("threat_intelligence", {
   vulnerabilities: json("vulnerabilities").$type<string[]>(),
   lastSeen: timestamp("lastSeen"),
   source: varchar("source", { length: 64 }), // e.g., "otx", "shodan", "internal"
+  watched: boolean("watched").default(false).notNull(),
   metadata: json("metadata").$type<Record<string, any>>(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -363,7 +364,7 @@ export const playbookAutomations = mysqlTable("playbook_automations", {
   }>().notNull(),
   actions: json("actions").$type<Array<{
     id: string;
-    type: "notification" | "mitigation" | "webhook" | "slack" | "pagerduty" | "splunk";
+    type: "notification" | "mitigation" | "webhook" | "slack" | "pagerduty" | "splunk" | "jira" | "servicenow";
     config: Record<string, any>;
     condition?: string;
   }>>().notNull(),

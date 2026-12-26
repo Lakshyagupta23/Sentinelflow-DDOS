@@ -18,6 +18,22 @@ export default function AttackForensics() {
 
   const selectedAttack = attacksQuery.data?.[0];
 
+  const derivedFromAttacks = (field: "sourceIp" | "destinationUrl") => {
+    const counts = new Map<string, number>();
+    for (const a of attacksQuery.data ?? []) {
+      const val = String((a as any)[field] || "").trim();
+      if (!val) continue;
+      counts.set(val, (counts.get(val) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 15)
+      .map(([value, count]) => ({ value, count, vectorType: field === "sourceIp" ? "source_ip" : "destination_url" }));
+  };
+
+  const resolvedTopIps = topIpsQuery.data && topIpsQuery.data.length > 0 ? topIpsQuery.data : derivedFromAttacks("sourceIp");
+  const resolvedTopUrls = topUrlsQuery.data && topUrlsQuery.data.length > 0 ? topUrlsQuery.data : derivedFromAttacks("destinationUrl");
+
   const timelineData = (attacksQuery.data ?? []).slice().reverse().map((attack: any) => ({
     name: new Date(attack.startTime).toLocaleTimeString(),
     duration: attack.duration ? attack.duration / 60 : 0,
@@ -164,9 +180,9 @@ export default function AttackForensics() {
                   <div className="flex justify-center py-8">
                     <Spinner />
                   </div>
-                ) : topIpsQuery.data && topIpsQuery.data.length > 0 ? (
+                ) : resolvedTopIps.length > 0 ? (
                   <div className="space-y-3">
-                    {topIpsQuery.data.map((ip: any, idx: number) => (
+                    {resolvedTopIps.map((ip: any, idx: number) => (
                       <div key={idx} className="flex items-center justify-between p-4 bg-card border border-border rounded-lg hover:border-accent/50 transition-all duration-300 group animate-fade-in-up" style={{ animationDelay: `${idx * 30}ms` }}>
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-500 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
@@ -200,9 +216,9 @@ export default function AttackForensics() {
                   <div className="flex justify-center py-8">
                     <Spinner />
                   </div>
-                ) : topUrlsQuery.data && topUrlsQuery.data.length > 0 ? (
+                ) : resolvedTopUrls.length > 0 ? (
                   <div className="space-y-3">
-                    {topUrlsQuery.data.map((url: any, idx: number) => (
+                    {resolvedTopUrls.map((url: any, idx: number) => (
                       <div key={idx} className="flex items-center justify-between p-4 bg-card border border-border rounded-lg hover:border-accent/50 transition-all duration-300 group animate-fade-in-up" style={{ animationDelay: `${idx * 30}ms` }}>
                         <div className="flex items-center gap-3 flex-1 min-w-0">
                           <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-transform duration-300">
@@ -297,8 +313,8 @@ export default function AttackForensics() {
                     <Badge className={`badge-${selectedAttack.status.toLowerCase()}`}>{selectedAttack.status}</Badge>
                   </div>
                   <div>
-                    <p className="text-sm text-muted-foreground mb-1">Affected Endpoints</p>
-                    <p className="font-semibold text-foreground">Multiple endpoints</p>
+                    <p className="text-sm text-muted-foreground mb-1">Target Endpoint</p>
+                    <p className="font-semibold text-foreground break-all">{selectedAttack.destinationUrl || "Unknown"}</p>
                   </div>
                 </div>
               </div>

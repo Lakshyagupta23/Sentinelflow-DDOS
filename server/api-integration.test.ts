@@ -1,244 +1,201 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { appRouter } from "./routers";
+import { generateSignature, verifySignature } from "./webhooks-db";
+import { evaluateTrigger } from "./playbook-engine-db";
+import { evaluateAlertRule } from "./advanced-services";
+import type { TrpcContext } from "./_core/context";
 
-/**
- * Comprehensive API Integration Tests
- * Tests all tRPC endpoints, external APIs, and WebSocket functionality
- */
+function makeContext(overrides?: Partial<NonNullable<TrpcContext["user"]>> | null): TrpcContext {
+  const user =
+    overrides === null
+      ? null
+      : {
+          id: 10,
+          openId: "local_test_user",
+          organizationId: 1,
+          name: "Test User",
+          email: "test@example.com",
+          loginMethod: "email",
+          role: "user" as const,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          lastSignedIn: new Date(),
+          ...overrides,
+        };
 
-describe("API Integration Tests", () => {
-  describe("Attack Detection API", () => {
-    it("should detect DDoS attacks", () => {
-      const attack = {
-        id: "attack-1",
-        sourceIp: "192.168.1.1",
-        targetUrl: "https://example.com",
-        attackType: "volumetric",
-        severity: "high",
-        traffic: 50,
-        requestsPerSecond: 10000,
-        detectedAt: new Date(),
-      };
-      expect(attack).toBeDefined();
-      expect(attack.severity).toBe("high");
+  return {
+    user,
+    req: { headers: {}, protocol: "https" } as any,
+    res: { clearCookie: vi.fn(), cookie: vi.fn() } as any,
+  };
+}
+
+describe("Real tRPC API, Security & Engine Tests", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("tRPC Authentication & RBAC (appRouter.createCaller)", () => {
+    it("allows public system.health without authentication", async () => {
+      const caller = appRouter.createCaller(makeContext(null));
+      const res = await caller.system.health({ timestamp: Date.now() });
+      expect(res).toEqual({ ok: true });
     });
 
-    it("should validate attack data", () => {
-      const invalidAttack = {
-        sourceIp: "invalid-ip",
-        traffic: -10, // Invalid negative traffic
-      };
-      expect(invalidAttack.traffic).toBeLessThan(0);
+    it("rejects unauthenticated access to protected endpoints", async () => {
+      const caller = appRouter.createCaller(makeContext(null));
+      await expect(caller.attacks.list({ limit: 5 })).rejects.toThrow(/login|auth|UNAUTHORIZED/i);
+      await expect(caller.monitoring.summary()).rejects.toThrow(/login|auth|UNAUTHORIZED/i);
+    });
+
+    it("rejects non-admin access to admin-only routers (users, settings, integrations, webhooks, auditLogs)", async () => {
+      const caller = appRouter.createCaller(makeContext({ role: "security_analyst" }));
+      await expect(caller.users.list()).rejects.toThrow(/permission|admin|FORBIDDEN/i);
+      await expect(caller.settings.get()).rejects.toThrow(/permission|admin|FORBIDDEN/i);
+      await expect(caller.integrations.status()).rejects.toThrow(/permission|admin|FORBIDDEN/i);
+      await expect(caller.webhooks.list({ organizationId: 1 })).rejects.toThrow(/permission|admin|FORBIDDEN/i);
+      await expect(caller.auditLogs.list({ limit: 10 })).rejects.toThrow(/permission|admin|FORBIDDEN/i);
+    });
+
+    it("allows admin to read integrations status without leaking env secrets", async () => {
+      const prev = process.env.ABUSEIPDB_API_KEY;
+      process.env.ABUSEIPDB_API_KEY = "do-not-expose-me-12345";
+      try {
+        const caller = appRouter.createCaller(makeContext({ role: "admin" }));
+        const statuses = await caller.integrations.status();
+        expect(statuses.length).toBeGreaterThanOrEqual(8);
+        expect(JSON.stringify(statuses)).not.toContain("do-not-expose-me-12345");
+      } finally {
+        if (prev === undefined) delete process.env.ABUSEIPDB_API_KEY;
+        else process.env.ABUSEIPDB_API_KEY = prev;
+      }
+    });
+
+    it("validates Zod input bounds on attacks.create and traffic.record", async () => {
+      const caller = appRouter.createCaller(makeContext({ role: "admin" }));
+      await expect(
+        caller.attacks.create({ type: "volumetric", severity: "invalid" as any })
+      ).rejects.toThrow();
+      await expect(
+        caller.traffic.record({
+          trafficVolume: -5,
+          requestRate: 100,
+          protocolBreakdown: { http: 100 },
+        })
+      ).rejects.toThrow();
+    });
+
+    it("prevents admin from deleting their own active account", async () => {
+      const caller = appRouter.createCaller(makeContext({ id: 42, role: "admin" }));
+      await expect(caller.users.delete({ userId: 42 })).rejects.toThrow(/own active admin/i);
+    });
+
+    it("returns live HealthChecker & MetricsCollector structure from monitoring.summary", async () => {
+      const caller = appRouter.createCaller(makeContext({ role: "admin" }));
+      const summary = await caller.monitoring.summary();
+      expect(summary.health).toHaveProperty("status");
+      expect(summary.health).toHaveProperty("uptime");
+      expect(summary.metrics).toHaveProperty("apiMetrics");
+      expect(summary.metrics).toHaveProperty("webhookMetrics");
+      expect(summary.platform).toHaveProperty("dbConnected");
+    });
+
+    it("enforces role restrictions on mitigation.deleteRule and alertConfig creation", async () => {
+      const readOnly = appRouter.createCaller(makeContext({ role: "user" }));
+      await expect(readOnly.mitigation.deleteRule({ ruleId: "rule_123" })).rejects.toThrow(/permission/i);
+      await expect(
+        readOnly.alertConfig.create({
+          eventType: "attack_detected",
+          threshold: -1,
+          notificationChannels: ["slack"],
+        })
+      ).rejects.toThrow();
     });
   });
 
-  describe("Alert Rules API", () => {
-    it("should create alert rules", () => {
-      const rule = {
-        id: "rule-1",
-        name: "High Traffic Alert",
-        conditions: [{ field: "traffic", operator: "gt", value: 100 }],
-        actions: ["notify", "mitigate"],
-      };
-      expect(rule).toBeDefined();
-      expect(rule.conditions).toHaveLength(1);
-    });
-
-    it("should evaluate rules against attacks", () => {
-      const rule = {
-        conditions: [{ field: "traffic", operator: "gt", value: 50 }],
-      };
-      const attack = { traffic: 100 };
-      const matches = rule.conditions.some(
-        (c) => c.operator === "gt" && attack.traffic > c.value
-      );
-      expect(matches).toBe(true);
+  describe("Webhook HMAC Signing (server/webhooks-db.ts)", () => {
+    it("generates and verifies matching SHA-256 HMAC signatures securely", () => {
+      const payload = JSON.stringify({ event: "attack_detected", attackId: "atk_1" });
+      const secret = "unit-test-hmac-secret-key";
+      const sig = generateSignature(payload, secret);
+      expect(verifySignature(payload, sig, secret)).toBe(true);
+      expect(verifySignature(payload, sig, "wrong-secret")).toBe(false);
+      expect(verifySignature(payload + " ", sig, secret)).toBe(false);
+      expect(verifySignature(payload, "short", secret)).toBe(false);
     });
   });
 
-  describe("Webhook API", () => {
-    it("should register webhooks", () => {
-      const webhook = {
-        id: "webhook-1",
-        url: "https://example.com/webhook",
-        events: ["attack.detected", "mitigation.completed"],
-      };
-      expect(webhook).toBeDefined();
-      expect(webhook.events).toContain("attack.detected");
-    });
+  describe("Playbook Trigger Evaluation (server/playbook-engine-db.ts)", () => {
+    it("evaluates conditions accurately across equals, greater_than, less_than, contains, in", () => {
+      expect(evaluateTrigger({ type: "attack_detected" }, {})).toBe(true);
+      expect(
+        evaluateTrigger(
+          {
+            type: "attack_detected",
+            conditions: [
+              { field: "severity", operator: "in", value: ["high", "critical"] },
+              { field: "trafficVolume", operator: "greater_than", value: 25 },
+              { field: "sourceIp", operator: "contains", value: "198.51." },
+            ],
+          },
+          { severity: "critical", trafficVolume: 80, sourceIp: "198.51.100.7" }
+        )
+      ).toBe(true);
 
-    it("should validate webhook URLs", () => {
-      const validUrl = "https://example.com/webhook";
-      const invalidUrl = "not-a-url";
-      expect(validUrl).toMatch(/^https?:\/\//);
-      expect(invalidUrl).not.toMatch(/^https?:\/\//);
-    });
-
-    it("should deliver webhook payloads", () => {
-      const payload = {
-        event: "attack.detected",
-        attackId: "attack-1",
-        severity: "high",
-        timestamp: new Date().toISOString(),
-      };
-      expect(payload).toBeDefined();
-      expect(payload.event).toBe("attack.detected");
-    });
-  });
-
-  describe("Team Management API", () => {
-    it("should create teams", () => {
-      const team = {
-        id: "team-1",
-        name: "Security Team",
-        members: ["user-1", "user-2"],
-      };
-      expect(team).toBeDefined();
-      expect(team.members).toHaveLength(2);
-    });
-
-    it("should manage team members", () => {
-      const team = {
-        members: ["user-1"],
-      };
-      team.members.push("user-2");
-      expect(team.members).toContain("user-2");
-    });
-
-    it("should enforce RBAC", () => {
-      const user = { role: "member" };
-      const canDeleteTeam = user.role === "admin";
-      expect(canDeleteTeam).toBe(false);
+      expect(
+        evaluateTrigger(
+          {
+            type: "attack_detected",
+            conditions: [{ field: "trafficVolume", operator: "less_than", value: 10 }],
+          },
+          { trafficVolume: 50 }
+        )
+      ).toBe(false);
     });
   });
 
-  describe("Playbook Automation API", () => {
-    it("should create playbooks", () => {
-      const playbook = {
-        id: "playbook-1",
-        name: "Auto-Mitigate High Traffic",
-        attackType: "volumetric",
-        steps: [
-          { action: "block_ip", target: "source" },
-          { action: "notify", channel: "slack" },
-        ],
-      };
-      expect(playbook).toBeDefined();
-      expect(playbook.steps).toHaveLength(2);
-    });
+  describe("Alert Rule Evaluation (server/advanced-services.ts)", () => {
+    it("evaluates AND and OR logical operators numerically", async () => {
+      const base = {
+        id: 1,
+        ruleId: "rule_1",
+        organizationId: 1,
+        name: "Multi-condition",
+        description: null,
+        actions: [],
+        isActive: true,
+        createdBy: 1,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as any;
 
-    it("should execute playbooks", () => {
-      const execution = {
-        playbookId: "playbook-1",
-        attackId: "attack-1",
-        status: "executing",
-        stepsCompleted: 0,
-      };
-      execution.stepsCompleted = 1;
-      expect(execution.status).toBe("executing");
-    });
-  });
+      expect(
+        await evaluateAlertRule(
+          {
+            ...base,
+            logicalOperator: "AND",
+            conditions: [
+              { field: "severity", operator: "equals", value: "high" },
+              { field: "trafficVolume", operator: "greater_than", value: "10" },
+            ],
+          },
+          { severity: "high", trafficVolume: "100" }
+        )
+      ).toBe(true);
 
-  describe("Analytics API", () => {
-    it("should generate attack trends", () => {
-      const trends = {
-        period: "24h",
-        totalAttacks: 150,
-        mitigatedAttacks: 145,
-        avgResponseTime: 250,
-      };
-      expect(trends).toBeDefined();
-      expect(trends.mitigatedAttacks).toBeLessThanOrEqual(trends.totalAttacks);
-    });
-
-    it("should calculate ROI", () => {
-      const roi = {
-        costSaved: 50000,
-        investmentCost: 10000,
-        roiPercentage: 400,
-      };
-      expect(roi.roiPercentage).toBeGreaterThan(0);
-    });
-  });
-
-  describe("External Integrations", () => {
-    it("should validate Jira integration config", () => {
-      const jiraConfig = {
-        url: "https://jira.example.com",
-        username: "user@example.com",
-        apiToken: "token123",
-      };
-      expect(jiraConfig.url).toMatch(/^https:\/\//);
-      expect(jiraConfig.apiToken).toBeDefined();
-    });
-
-    it("should validate Slack integration config", () => {
-      const slackConfig = {
-        webhookUrl: "https://hooks.slack.com/services/...",
-      };
-      expect(slackConfig.webhookUrl).toMatch(/^https:\/\//);
-    });
-
-    it("should handle integration errors gracefully", () => {
-      const result = {
-        success: false,
-        error: "Connection timeout",
-        retryCount: 0,
-      };
-      expect(result.success).toBe(false);
-      expect(result.error).toBeDefined();
-    });
-  });
-
-  describe("Error Handling", () => {
-    it("should handle validation errors", () => {
-      const validateEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-      expect(validateEmail("invalid-email")).toBe(false);
-      expect(validateEmail("valid@example.com")).toBe(true);
-    });
-
-    it("should handle API timeouts", () => {
-      const timeout = 5000;
-      expect(timeout).toBeGreaterThan(0);
-    });
-
-    it("should handle database errors", () => {
-      const dbError = {
-        code: "UNIQUE_CONSTRAINT_VIOLATION",
-        message: "Duplicate entry",
-      };
-      expect(dbError.code).toBeDefined();
-    });
-  });
-
-  describe("Performance", () => {
-    it("should handle concurrent requests", () => {
-      const concurrentRequests = 100;
-      expect(concurrentRequests).toBeGreaterThan(0);
-    });
-
-    it("should cache responses efficiently", () => {
-      const cache = new Map();
-      cache.set("key1", "value1");
-      expect(cache.get("key1")).toBe("value1");
-    });
-  });
-
-  describe("Security", () => {
-    it("should validate HMAC signatures", () => {
-      const signature = "sha256=abc123def456";
-      expect(signature).toMatch(/^sha256=/);
-    });
-
-    it("should enforce rate limiting", () => {
-      const requests = 100;
-      const rateLimit = 50;
-      expect(requests > rateLimit).toBe(true);
-    });
-
-    it("should sanitize user inputs", () => {
-      const input = "<script>alert('xss')</script>";
-      const sanitized = input.replace(/<[^>]*>/g, "");
-      expect(sanitized).not.toContain("<script>");
+      expect(
+        await evaluateAlertRule(
+          {
+            ...base,
+            logicalOperator: "OR",
+            conditions: [
+              { field: "severity", operator: "equals", value: "critical" },
+              { field: "trafficVolume", operator: "greater_than", value: "10" },
+            ],
+          },
+          { severity: "low", trafficVolume: "12" }
+        )
+      ).toBe(true);
     });
   });
 });

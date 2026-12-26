@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { COOKIE_NAME } from "@shared/const";
 import { sdk } from "./_core/sdk";
 import * as db from "./db";
+import { getMetricsCollector } from "./monitoring/metrics";
 
 interface WebSocketClient {
   id: string;
@@ -99,6 +100,7 @@ class RealtimeServer {
       isAlive: true,
     };
     this.clients.set(clientId, client);
+    getMetricsCollector().recordWsConnection(true);
 
     ws.on("message", (raw: Buffer | string) => {
       try {
@@ -158,11 +160,15 @@ class RealtimeServer {
     });
 
     ws.on("close", () => {
-      this.clients.delete(clientId);
+      if (this.clients.delete(clientId)) {
+        getMetricsCollector().recordWsConnection(false);
+      }
     });
 
     ws.on("error", () => {
-      this.clients.delete(clientId);
+      if (this.clients.delete(clientId)) {
+        getMetricsCollector().recordWsConnection(false);
+      }
     });
   }
 

@@ -27,7 +27,8 @@ export async function createTeam(
   organizationId: number,
   name: string,
   createdBy: number,
-  permissions: string[] = []
+  permissions: string[] = [],
+  description?: string
 ): Promise<TeamRecord> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -38,6 +39,7 @@ export async function createTeam(
     teamId,
     organizationId,
     name,
+    description: description?.trim() || null,
     permissions,
     createdBy,
   });

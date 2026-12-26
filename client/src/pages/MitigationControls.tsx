@@ -18,6 +18,7 @@ export default function MitigationControls() {
   const rulesQuery = trpc.mitigation.rules.useQuery();
   const createRuleMutation = trpc.mitigation.createRule.useMutation();
   const toggleRuleMutation = trpc.mitigation.toggleRule.useMutation();
+  const deleteRuleMutation = trpc.mitigation.deleteRule.useMutation();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({
     type: "ip_block" as const,
@@ -63,6 +64,16 @@ export default function MitigationControls() {
     }
   };
 
+  const handleDeleteRule = async (ruleId: string) => {
+    try {
+      await deleteRuleMutation.mutateAsync({ ruleId });
+      success("Mitigation rule deleted");
+      void rulesQuery.refetch();
+    } catch (err) {
+      error(err instanceof Error ? err.message : "Failed to delete rule");
+    }
+  };
+
   const ipBlockRules = rulesQuery.data?.filter((r: any) => r.type === "ip_block") || [];
   const rateLimitRules = rulesQuery.data?.filter((r: any) => r.type === "rate_limit") || [];
   const captchaRules = rulesQuery.data?.filter((r: any) => r.type === "captcha_challenge") || [];
@@ -88,8 +99,10 @@ export default function MitigationControls() {
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => error("Rule deletion endpoint is not configured yet. Toggle the switch to disable instead.")}
+          disabled={deleteRuleMutation.isPending}
+          onClick={() => handleDeleteRule(rule.ruleId)}
           className="text-[#e05a5a] hover:bg-[#e05a5a]/5 rounded-none"
+          title="Delete mitigation rule"
         >
           <Trash2 className="w-4 h-4" />
         </Button>
@@ -103,7 +116,9 @@ export default function MitigationControls() {
         {/* Header */}
         <div className="animate-fade-in-up border-l-2 border-[#c5a880] pl-4">
           <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Mitigation Controls</h1>
-          <p className="text-xs text-muted-foreground font-mono">Manage active defense configurations and scrubbing policies</p>
+          <p className="text-xs text-muted-foreground font-mono">
+            Live SentinelFlow API ingress enforcement (IP block, CIDR, rate-limit, geo-block header). External WAF/edge dropping requires an upstream adapter.
+          </p>
         </div>
 
         {/* Action Button */}

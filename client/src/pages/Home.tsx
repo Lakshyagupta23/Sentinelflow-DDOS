@@ -37,8 +37,8 @@ export default function Home() {
     {
       icon: RefreshCw,
       tag: "03 / MITIGATE",
-      title: "Scrubber Routing Control",
-      description: "Configures IP block, rate-limit, CAPTCHA, and geo-block mitigation rules alongside automated playbooks.",
+      title: "API Ingress Enforcement",
+      description: "Enforces IP block, rate-limit, and geo-block rules on API ingress, dispatching playbooks and signed webhooks.",
     },
     {
       icon: Lock,
@@ -187,19 +187,19 @@ export default function Home() {
               <div className="space-y-3 font-mono text-xs text-muted-foreground">
                 <div className="flex items-start gap-2">
                   <span className="text-[#c5a880]">[+]</span>
-                  <span>IP rate-limit scrubbing enabled globally</span>
+                  <span>API ingress IP block, geo-block &amp; rate-limit enforcement</span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="text-[#c5a880]">[+]</span>
-                  <span>Automated threat payload forensic export</span>
+                  <span>Live threat-intel enrichment (AbuseIPDB + AlienVault OTX)</span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="text-[#c5a880]">[+]</span>
-                  <span>Real-time webhook notification callbacks</span>
+                  <span>HMAC-signed outbound webhooks, Jira &amp; Slack alerts</span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="text-[#c5a880]">[+]</span>
-                  <span>Asynchronous Python ML model pipeline</span>
+                  <span>Single-pass NumPy Isolation Forest ML inference service</span>
                 </div>
               </div>
             </div>
@@ -238,7 +238,7 @@ export default function Home() {
               <Shield className="w-4 h-4 text-[#c5a880]" />
               <span className="tracking-widest uppercase text-[#e2e8f0] font-serif text-xs">SentinelFlow</span>
             </div>
-            <div>© 2026 SENTINELFLOW SYSTEMS LLC. ALL RIGHTS RESERVED.</div>
+            <div>SentinelFlow (Sentinel AI) · Open-source B.Tech Major Project · MIT License</div>
           </div>
         </div>
       </footer>

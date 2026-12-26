@@ -93,20 +93,22 @@ export const appRouter = router({
           ipAddress: ctx.req.headers["x-forwarded-for"] as string,
         });
 
-        // Dispatch real configured integrations honestly (never throws on unconfigured)
-        const { integrationManager } = await import("./integrations/manager");
-        const integrations = await integrationManager.notifyAttack({
+        // Dispatch real configured integrations, alert rules, webhooks, and playbooks honestly
+        const { dispatchSecurityEvent } = await import("./event-dispatcher");
+        const dispatch = await dispatchSecurityEvent({
+          eventType: "attack_detected",
+          organizationId: ctx.user?.organizationId ?? 1,
+          actorUserId: ctx.user?.id,
           attackId,
           type: input.type,
           severity: input.severity,
           sourceIp: input.sourceIp ?? "unknown",
-          targetIp: input.destinationUrl ?? "unknown",
-          packetRate: 0,
+          destinationUrl: input.destinationUrl ?? "unknown",
           trafficVolume: input.peakTraffic ?? 0,
-          startTime: new Date().toISOString(),
+          requestRate: 0,
         });
 
-        return { attackId, result, integrations };
+        return { attackId, result, integrations: dispatch.integrations, dispatch };
       }),
 
     updateStatus: protectedProcedure
@@ -277,6 +279,24 @@ export const appRouter = router({
 
         return result;
       }),
+
+    deleteRule: protectedProcedure
+      .input(z.object({ ruleId: z.string().min(1) }))
+      .mutation(async ({ input, ctx }) => {
+        requireMitigation(ctx);
+        const result = await db.deleteMitigationRule(input.ruleId);
+
+        await createAuditLog({
+          logId: makeLogId(),
+          userId: ctx.user?.id,
+          action: "mitigation_rule_deleted",
+          resourceType: "mitigation_rule",
+          resourceId: input.ruleId,
+          ipAddress: ctx.req.headers["x-forwarded-for"] as string,
+        });
+
+        return { success: true, result };
+      }),
   }),
 
   // ============ Alert Configuration Router ============
@@ -289,8 +309,8 @@ export const appRouter = router({
     create: protectedProcedure
       .input(z.object({
         eventType: z.string(),
-        threshold: z.number(),
-        notificationChannels: z.array(z.string()),
+        threshold: z.number().min(0),
+        notificationChannels: z.array(z.string()).min(1),
       }))
       .mutation(async ({ input, ctx }) => {
         if (!ctx.user?.id) throw new TRPCError({ code: "UNAUTHORIZED" });
@@ -302,6 +322,48 @@ export const appRouter = router({
           isEnabled: true,
         });
       }),
+
+    toggle: protectedProcedure
+      .input(z.object({ id: z.number().int().positive(), isEnabled: z.boolean() }))
+      .mutation(async ({ input, ctx }) => {
+        try {
+          const res = await db.toggleAlertConfig(input.id, ctx.user.id, ctx.user.role === "admin", input.isEnabled);
+          if (!res) throw new TRPCError({ code: "NOT_FOUND", message: "Alert configuration not found" });
+          return res;
+        } catch (err) {
+          if (err instanceof Error && err.message === "FORBIDDEN") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Not permitted to modify this alert configuration" });
+          }
+          throw err;
+        }
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        try {
+          const res = await db.deleteAlertConfig(input.id, ctx.user.id, ctx.user.role === "admin");
+          if (!res) throw new TRPCError({ code: "NOT_FOUND", message: "Alert configuration not found" });
+          return res;
+        } catch (err) {
+          if (err instanceof Error && err.message === "FORBIDDEN") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Not permitted to delete this alert configuration" });
+          }
+          throw err;
+        }
+      }),
+  }),
+
+  // ============ Live Runtime Monitoring Router ============
+  monitoring: router({
+    summary: protectedProcedure.query(async () => {
+      const { getHealthChecker } = await import("./monitoring/health");
+      const { getMetricsCollector } = await import("./monitoring/metrics");
+      const health = getHealthChecker().getHealthStatus();
+      const metrics = getMetricsCollector().getSummary();
+      const platform = await db.getPublicPlatformStatus();
+      return { health, metrics, platform };
+    }),
   }),
 
   // ============ Admin User Management Router ============
@@ -647,6 +709,14 @@ export const appRouter = router({
         const advServices = await import("./advanced-services");
         return await advServices.enrichThreatIntelligence(input.sourceIp);
       }),
+
+    toggleWatchlist: protectedProcedure
+      .input(z.object({ sourceIp: z.string().min(1), watched: z.boolean() }))
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
+        const advServices = await import("./advanced-services");
+        return await advServices.toggleThreatWatchlist(input.sourceIp, input.watched);
+      }),
   }),
 
   // ============ Webhook Management Router ============
@@ -697,6 +767,20 @@ export const appRouter = router({
         const webhooksDb = await import("./webhooks-db");
         return await webhooksDb.deleteWebhook(input.webhookId);
       }),
+
+    test: adminProcedure
+      .input(z.object({ webhookId: z.string().min(1) }))
+      .mutation(async ({ input }) => {
+        const webhooksDb = await import("./webhooks-db");
+        return await webhooksDb.testWebhook(input.webhookId);
+      }),
+
+    deliveries: adminProcedure
+      .input(z.object({ webhookId: z.string().min(1), limit: z.number().min(1).max(100).default(25) }))
+      .query(async ({ input }) => {
+        const webhooksDb = await import("./webhooks-db");
+        return await webhooksDb.getWebhookDeliveries(input.webhookId, input.limit);
+      }),
   }),
 
   // ============ Team Management Router ============
@@ -713,6 +797,7 @@ export const appRouter = router({
       .input(z.object({
         organizationId: z.number(),
         name: z.string().min(1),
+        description: z.string().max(500).optional(),
         permissions: z.array(z.string()).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
@@ -721,8 +806,28 @@ export const appRouter = router({
           input.organizationId,
           input.name,
           ctx.user.id,
-          input.permissions
+          input.permissions,
+          input.description
         );
+      }),
+
+    delete: adminProcedure
+      .input(z.object({ teamId: z.string().min(1) }))
+      .mutation(async ({ input }) => {
+        const teamsDb = await import("./teams-db");
+        return await teamsDb.deleteTeam(input.teamId);
+      }),
+
+    listMembers: protectedProcedure
+      .input(z.object({ teamId: z.string().min(1) }))
+      .query(async ({ input, ctx }) => {
+        const teamsDb = await import("./teams-db");
+        const team = await teamsDb.getTeam(input.teamId);
+        if (!team) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Team not found" });
+        }
+        await assertOrgAccess(ctx, team.organizationId);
+        return await teamsDb.getTeamMembers(input.teamId);
       }),
 
     addMember: adminProcedure
@@ -778,6 +883,62 @@ export const appRouter = router({
           ctx.user.id,
           input.description
         );
+      }),
+
+    get: protectedProcedure
+      .input(z.object({ playbookId: z.string().min(1) }))
+      .query(async ({ input, ctx }) => {
+        const playbookDb = await import("./playbook-engine-db");
+        const data = await playbookDb.getPlaybookAutomationByPlaybookId(input.playbookId);
+        if (!data) return null;
+        await assertOrgAccess(ctx, data.playbook.organizationId);
+        return data;
+      }),
+
+    update: protectedProcedure
+      .input(z.object({
+        playbookId: z.string().min(1),
+        name: z.string().min(1).max(255).optional(),
+        description: z.string().max(1000).optional(),
+        isActive: z.boolean().optional(),
+        trigger: z.object({
+          type: z.enum(["attack_detected", "alert_triggered", "threat_detected", "manual"]),
+          conditions: z.array(z.object({
+            field: z.string(),
+            operator: z.string(),
+            value: z.any(),
+          })).optional(),
+        }).optional(),
+        actions: z.array(z.object({
+          id: z.string().min(1),
+          type: z.enum(["notification", "mitigation", "webhook", "slack", "pagerduty", "splunk", "jira", "servicenow"]),
+          config: z.record(z.string(), z.any()),
+          condition: z.string().optional(),
+        })).optional(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
+        const playbookDb = await import("./playbook-engine-db");
+        const existing = await playbookDb.getPlaybook(input.playbookId);
+        if (!existing) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, existing.organizationId);
+        const { playbookId, ...updates } = input;
+        return await playbookDb.updatePlaybookAutomation(playbookId, updates);
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ playbookId: z.string().min(1) }))
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
+        const playbookDb = await import("./playbook-engine-db");
+        const existing = await playbookDb.getPlaybook(input.playbookId);
+        if (!existing) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, existing.organizationId);
+        return await playbookDb.deletePlaybook(input.playbookId);
       }),
 
     execute: protectedProcedure

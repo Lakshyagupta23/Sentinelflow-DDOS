@@ -9,40 +9,48 @@ import { trpc } from "@/lib/trpc";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Spinner } from "@/components/ui/spinner";
 
-const THREAT_ACTORS: Array<{ name: string; attacks: number; lastSeen: string; countries: string[] }> = [];
-
 export default function ThreatIntelligenceDashboard() {
   const [searchIp, setSearchIp] = useState("");
   const [selectedThreat, setSelectedThreat] = useState<any>(null);
   const [threats, setThreats] = useState<any[]>([]);
   const [isSearching] = useState(false);
 
-  // Fetch threat intelligence data
-  const { data: threatIntelData, isLoading: isThreatLoading } = trpc.threatIntel.getMaliciousIps.useQuery({
+  // Fetch threat intelligence data (cached DB rows; never burns external quota on load)
+  const { data: threatIntelData, isLoading: isThreatLoading, refetch: refetchThreats } = trpc.threatIntel.getMaliciousIps.useQuery({
     limit: 50,
   });
 
-  // Lookup IP query
-  const lookupQuery = trpc.threatIntel.getByIp.useQuery(
-    { sourceIp: searchIp },
-    { enabled: false }
-  );
-
-  const handleLookupIp = async () => {
-    const result = await lookupQuery.refetch();
-    if (result.data) {
+  // Explicit live enrichment mutation (upserts real AbuseIPDB + OTX + Shodan response into TiDB)
+  const enrichMutation = trpc.threatIntel.enrich.useMutation({
+    onSuccess: (data: any) => {
       const normalized = {
-        ...result.data,
-        sourceIp: (result.data as any).sourceIp ?? (result.data as any).ip ?? searchIp,
+        ...data,
+        sourceIp: data?.sourceIp ?? data?.ip ?? searchIp,
       };
-      setThreats((prev) => [normalized, ...prev]);
-      if ((normalized as any).source === "unconfigured" || (normalized as any).source === "unavailable") {
-        toast.info(`No external threat feed configured for ${searchIp}.`);
+      void refetchThreats();
+      setThreats((prev) => [normalized, ...prev.filter((p) => (p.sourceIp ?? p.ip) !== normalized.sourceIp)]);
+      if (normalized.source === "unconfigured" || normalized.source === "unavailable") {
+        toast.info(`No external threat feed configured for ${normalized.sourceIp}.`);
       } else {
-        toast.success(`IP ${searchIp} enriched`);
+        toast.success(`Live enriched ${normalized.sourceIp} (${normalized.source || "feeds"})`);
       }
       setSearchIp("");
-    }
+    },
+    onError: (err) => toast.error(err.message || "Live enrichment failed"),
+  });
+
+  const watchlistMutation = trpc.threatIntel.toggleWatchlist.useMutation({
+    onSuccess: (res) => {
+      void refetchThreats();
+      setThreats((prev) => prev.map((t) => ((t.sourceIp ?? t.ip) === res.sourceIp ? { ...t, watched: res.watched } : t)));
+      setSelectedThreat((prev: any) => (prev && (prev.sourceIp ?? prev.ip) === res.sourceIp ? { ...prev, watched: res.watched } : prev));
+      toast.success(res.watched ? `Added ${res.sourceIp} to watchlist` : `Removed ${res.sourceIp} from watchlist`);
+    },
+    onError: (err) => toast.error(err.message || "Watchlist update failed"),
+  });
+
+  const handleLookupIp = async () => {
+    await enrichMutation.mutateAsync({ sourceIp: searchIp.trim() });
   };
 
   // Block IP mutation
@@ -61,6 +69,21 @@ export default function ThreatIntelligenceDashboard() {
       setThreats(threatIntelData as any);
     }
   }, [threatIntelData]);
+
+  const actorsMap = new Map<string, { name: string; attacks: number; lastSeen: string; ips: string[] }>();
+  for (const t of threats) {
+    const actor = String(t.threatActor || "").trim();
+    if (!actor) continue;
+    const prev = actorsMap.get(actor);
+    const ts = t.lastSeen ? new Date(t.lastSeen).toLocaleDateString() : "Unknown";
+    if (prev) {
+      prev.attacks += 1;
+      if (t.sourceIp && !prev.ips.includes(t.sourceIp)) prev.ips.push(t.sourceIp);
+    } else {
+      actorsMap.set(actor, { name: actor, attacks: 1, lastSeen: ts, ips: t.sourceIp ? [t.sourceIp] : [] });
+    }
+  }
+  const threatActors = Array.from(actorsMap.values());
 
   const handleSearchIp = () => {
     if (!searchIp.trim()) {
@@ -134,10 +157,10 @@ export default function ThreatIntelligenceDashboard() {
               />
               <Button 
                 onClick={handleSearchIp} 
-                disabled={lookupQuery.isFetching || isSearching}
+                disabled={enrichMutation.isPending || isSearching}
                 className="bg-[#c5a880] text-[#0d0e12] hover:bg-[#b09670] font-mono text-xs uppercase tracking-wider rounded-none px-6"
               >
-                {lookupQuery.isFetching ? "Syncing..." : "Lookup IP"}
+                {enrichMutation.isPending ? "Enriching..." : "Lookup IP"}
               </Button>
             </div>
           </CardContent>
@@ -159,7 +182,7 @@ export default function ThreatIntelligenceDashboard() {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-[9px] font-mono text-muted-foreground uppercase">Monitored Actors</p>
-                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">{THREAT_ACTORS.length}</p>
+                <p className="text-xl font-bold font-serif text-[#c5a880] mt-0.5">{threatActors.length}</p>
               </div>
               <TrendingUp className="w-6 h-6 text-[#c5a880] opacity-30" />
             </div>
@@ -261,26 +284,26 @@ export default function ThreatIntelligenceDashboard() {
             <CardTitle className="text-[#c5a880] font-serif text-sm tracking-wider uppercase">Active Threat Actors & Campaign Tracking</CardTitle>
           </CardHeader>
           <CardContent className="pt-6">
-            {THREAT_ACTORS.length === 0 ? (
+            {threatActors.length === 0 ? (
               <p className="text-xs font-mono text-muted-foreground py-6 text-center">
-                No verified threat actor attributions available from connected feeds.
+                No verified threat actor attributions in persisted records yet. Enrich an IP above to populate live OTX attributions.
               </p>
             ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {THREAT_ACTORS.map((actor) => (
+              {threatActors.map((actor) => (
                 <div key={actor.name} className="p-4 border border-[#c5a880]/10 bg-[#13151a]/30 rounded-none hover:border-[#c5a880]/30 transition-all duration-300">
                   <div className="flex items-start justify-between mb-3">
                     <h3 className="font-serif text-xs uppercase tracking-wider text-[#e2e8f0]">{actor.name}</h3>
-                    <Badge className="border-[#e05a5a]/35 text-[#e05a5a] bg-[#e05a5a]/5 rounded-none font-mono text-[8px] uppercase">{actor.attacks} attacks</Badge>
+                    <Badge className="border-[#e05a5a]/35 text-[#e05a5a] bg-[#e05a5a]/5 rounded-none font-mono text-[8px] uppercase">{actor.attacks} IP(s)</Badge>
                   </div>
                   <div className="space-y-2 text-[10px] font-mono">
                     <p className="text-muted-foreground">
-                      Last observed online: <span className="text-[#e2e8f0]">{actor.lastSeen}</span>
+                      Last observed: <span className="text-[#e2e8f0]">{actor.lastSeen}</span>
                     </p>
                     <div className="flex gap-1.5 flex-wrap pt-1">
-                      {actor.countries.map((country) => (
-                        <Badge key={country} className="border-[#c5a880]/30 text-[#c5a880] bg-[#c5a880]/5 rounded-none text-[8px] uppercase">
-                          {country}
+                      {actor.ips.slice(0, 6).map((ip) => (
+                        <Badge key={ip} className="border-[#c5a880]/30 text-[#c5a880] bg-[#c5a880]/5 rounded-none text-[8px] uppercase">
+                          {ip}
                         </Badge>
                       ))}
                     </div>
@@ -360,10 +383,16 @@ export default function ThreatIntelligenceDashboard() {
                   </Button>
                   <Button
                     variant="outline"
-                    disabled
+                    disabled={watchlistMutation.isPending || selectedThreat.source === "unconfigured"}
+                    onClick={() =>
+                      watchlistMutation.mutate({
+                        sourceIp: selectedThreat.sourceIp ?? selectedThreat.ip,
+                        watched: !selectedThreat.watched,
+                      })
+                    }
                     className="flex-1 border-[#c5a880]/30 bg-transparent text-[#c5a880] rounded-none font-mono text-[10px] uppercase h-10"
                   >
-                    Watchlist (Not Wired)
+                    {selectedThreat.watched ? "Remove from Watchlist" : "Add to Watchlist"}
                   </Button>
                 </div>
               </div>

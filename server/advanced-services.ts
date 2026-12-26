@@ -237,11 +237,58 @@ export async function getMaliciousIps(limit = 100) {
 
   // Read persisted threat_intelligence rows without burning external API quotas on every page load.
   // Users trigger live AbuseIPDB/OTX/Shodan lookups explicitly via lookup/enrich endpoints.
-  return await db
-    .select()
+  try {
+    return await db
+      .select()
+      .from(threatIntelligence)
+      .orderBy(desc(threatIntelligence.lastSeen))
+      .limit(safeLimit);
+  } catch {
+    // Graceful fallback before migration 0006 adds the `watched` column.
+    const rows = await db
+      .select({
+        id: threatIntelligence.id,
+        threatId: threatIntelligence.threatId,
+        sourceIp: threatIntelligence.sourceIp,
+        reputation: threatIntelligence.reputation,
+        threatLevel: threatIntelligence.threatLevel,
+        threatType: threatIntelligence.threatType,
+        threatActor: threatIntelligence.threatActor,
+        knownBotnets: threatIntelligence.knownBotnets,
+        vulnerabilities: threatIntelligence.vulnerabilities,
+        lastSeen: threatIntelligence.lastSeen,
+        source: threatIntelligence.source,
+        metadata: threatIntelligence.metadata,
+        createdAt: threatIntelligence.createdAt,
+        updatedAt: threatIntelligence.updatedAt,
+      })
+      .from(threatIntelligence)
+      .orderBy(desc(threatIntelligence.lastSeen))
+      .limit(safeLimit);
+    return rows.map((r) => ({ ...r, watched: false }));
+  }
+}
+
+export async function toggleThreatWatchlist(sourceIp: string, watched: boolean) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existing = await db
+    .select({ id: threatIntelligence.id })
     .from(threatIntelligence)
-    .orderBy(desc(threatIntelligence.lastSeen))
-    .limit(safeLimit);
+    .where(eq(threatIntelligence.sourceIp, sourceIp))
+    .limit(1);
+
+  if (!existing.length) {
+    throw new Error("Threat record not found for this IP");
+  }
+
+  await db
+    .update(threatIntelligence)
+    .set({ watched, updatedAt: new Date() })
+    .where(eq(threatIntelligence.id, existing[0].id));
+
+  return { sourceIp, watched };
 }
 
 export async function updateThreatIntelligence(threatId: string, lastSeen: Date) {
@@ -358,7 +405,7 @@ export async function enrichThreatIntelligence(sourceIp: string) {
   if (!db) throw new Error("Database not available");
 
   const existingRows = await db
-    .select()
+    .select({ id: threatIntelligence.id, threatId: threatIntelligence.threatId })
     .from(threatIntelligence)
     .where(eq(threatIntelligence.sourceIp, sourceIp))
     .limit(1);
@@ -367,7 +414,17 @@ export async function enrichThreatIntelligence(sourceIp: string) {
   // Return honest "unconfigured" state without fabricating fake "clean" rows when no feed API keys exist.
   if (live.sources.length === 1 && live.sources[0] === "unconfigured") {
     return (
-      existing || {
+      (existing
+        ? {
+            ...existing,
+            sourceIp,
+            reputation: "clean" as const,
+            threatLevel: "low" as const,
+            source: "unconfigured",
+            configured: false,
+            lastSeen: new Date(),
+          }
+        : null) || {
         threatId: null,
         sourceIp,
         reputation: "clean" as const,

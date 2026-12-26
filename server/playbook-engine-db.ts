@@ -177,6 +177,66 @@ export async function updatePlaybook(
   return getPlaybook(playbookId);
 }
 
+export async function getPlaybookAutomationByPlaybookId(playbookId: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const playbook = await getPlaybook(playbookId);
+  if (!playbook) return null;
+  const rows = await db
+    .select()
+    .from(playbookAutomations)
+    .where(eq(playbookAutomations.playbookId, playbook.id))
+    .limit(1);
+  return rows[0] ? { playbook, automation: rows[0] } : null;
+}
+
+export async function updatePlaybookAutomation(
+  playbookId: string,
+  updates: {
+    name?: string;
+    description?: string;
+    isActive?: boolean;
+    trigger?: PlaybookAutomationRecord["trigger"];
+    actions?: PlaybookAutomationRecord["actions"];
+  }
+): Promise<PlaybookRecord | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const playbook = await getPlaybook(playbookId);
+  if (!playbook) return null;
+
+  const pbPatch: Record<string, any> = { updatedAt: new Date() };
+  if (updates.name !== undefined) pbPatch.name = updates.name;
+  if (updates.description !== undefined) pbPatch.description = updates.description;
+  if (updates.isActive !== undefined) pbPatch.isActive = updates.isActive;
+  if (updates.actions !== undefined) pbPatch.steps = updates.actions;
+  await db.update(playbooks).set(pbPatch).where(eq(playbooks.playbookId, playbookId));
+
+  if (updates.trigger !== undefined || updates.actions !== undefined) {
+    const existingAuto = await db
+      .select()
+      .from(playbookAutomations)
+      .where(eq(playbookAutomations.playbookId, playbook.id))
+      .limit(1);
+    if (existingAuto.length > 0) {
+      const autoPatch: Record<string, any> = { updatedAt: new Date() };
+      if (updates.trigger !== undefined) autoPatch.trigger = updates.trigger;
+      if (updates.actions !== undefined) autoPatch.actions = updates.actions;
+      await db
+        .update(playbookAutomations)
+        .set(autoPatch)
+        .where(eq(playbookAutomations.id, existingAuto[0].id));
+    } else if (updates.trigger && updates.actions) {
+      await db.insert(playbookAutomations).values({
+        playbookId: playbook.id,
+        trigger: updates.trigger,
+        actions: updates.actions as any,
+      });
+    }
+  }
+  return getPlaybook(playbookId);
+}
+
 export async function deletePlaybook(playbookId: string): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
