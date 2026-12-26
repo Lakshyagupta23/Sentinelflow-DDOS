@@ -1,7 +1,9 @@
 /**
- * Real ServiceNow REST API Integration
+ * Real ServiceNow Table API Integration
  * Requires: SERVICENOW_INSTANCE, SERVICENOW_USERNAME, SERVICENOW_PASSWORD
  */
+
+import { safeOutboundFetch } from "../_core/urlSafety";
 
 export interface ServiceNowConfig {
   instance: string;
@@ -16,20 +18,22 @@ export interface ServiceNowIncident {
   state: string;
 }
 
+function normalizeServiceNowBaseUrl(rawInstance: string): string {
+  const trimmed = rawInstance.trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.includes(".")) return `https://${trimmed}`;
+  return `https://${trimmed}.service-now.com`;
+}
+
 export class ServiceNowIntegration {
-  private config: ServiceNowConfig;
   private baseUrl: string;
   private authHeader: string;
 
   constructor(config: ServiceNowConfig) {
-    this.config = config;
-    this.baseUrl = `https://${config.instance}.service-now.com`;
+    this.baseUrl = normalizeServiceNowBaseUrl(config.instance);
     this.authHeader = `Basic ${Buffer.from(`${config.username}:${config.password}`).toString("base64")}`;
   }
 
-  /**
-   * Create incident in ServiceNow
-   */
   async createIncident(
     attackId: string,
     severity: string,
@@ -47,38 +51,37 @@ export class ServiceNowIntegration {
       tags: "ddos_attack,automated,sentinelflow",
     };
 
-    try {
-      const response = await fetch(`${this.baseUrl}/api/now/table/incident`, {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/api/now/table/incident`,
+      {
         method: "POST",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify(body),
-      });
+      },
+      { timeoutMs: 10000 }
+    );
 
-      if (!response.ok) {
-        throw new Error(`ServiceNow API error: ${response.statusText}`);
-      }
-
-      const data = await response.json() as any;
-      const result = data.result;
-
-      return {
-        number: result.number,
-        sysId: result.sys_id,
-        url: `${this.baseUrl}/nav_to.do?uri=incident.do?sys_id=${result.sys_id}`,
-        state: result.state,
-      };
-    } catch (error) {
-      console.error("Failed to create ServiceNow incident:", error);
-      throw error;
+    if (!response.ok) {
+      throw new Error(`ServiceNow API error (${response.status}): ${response.text || "request failed"}`);
     }
+
+    const data = JSON.parse(response.text) as {
+      result: { number: string; sys_id: string; state: string };
+    };
+    const result = data.result;
+
+    return {
+      number: result.number,
+      sysId: result.sys_id,
+      url: `${this.baseUrl}/nav_to.do?uri=incident.do?sys_id=${result.sys_id}`,
+      state: result.state,
+    };
   }
 
-  /**
-   * Update incident status
-   */
   async updateIncident(sysId: string, state: string, notes: string): Promise<void> {
     const stateMap: Record<string, number> = {
       new: 1,
@@ -88,55 +91,57 @@ export class ServiceNowIntegration {
       closed: 7,
     };
 
-    try {
-      await fetch(`${this.baseUrl}/api/now/table/incident/${sysId}`, {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/api/now/table/incident/${encodeURIComponent(sysId)}`,
+      {
         method: "PATCH",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify({
           state: stateMap[state] || 2,
           work_notes: notes,
         }),
-      });
-    } catch (error) {
-      console.error("Failed to update ServiceNow incident:", error);
-      throw error;
+      },
+      { timeoutMs: 10000 }
+    );
+
+    if (!response.ok) {
+      throw new Error(`ServiceNow update error (${response.status}): ${response.text || "request failed"}`);
     }
   }
 
-  /**
-   * Add work note to incident
-   */
   async addWorkNote(sysId: string, note: string): Promise<void> {
-    try {
-      await fetch(`${this.baseUrl}/api/now/table/incident/${sysId}`, {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/api/now/table/incident/${encodeURIComponent(sysId)}`,
+      {
         method: "PATCH",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
-        body: JSON.stringify({
-          work_notes: note,
-        }),
-      });
-    } catch (error) {
-      console.error("Failed to add ServiceNow work note:", error);
-      throw error;
+        body: JSON.stringify({ work_notes: note }),
+      },
+      { timeoutMs: 10000 }
+    );
+
+    if (!response.ok) {
+      throw new Error(`ServiceNow work note error (${response.status}): ${response.text || "request failed"}`);
     }
   }
 
-  /**
-   * Escalate incident
-   */
   async escalateIncident(sysId: string, assignmentGroup: string): Promise<void> {
-    try {
-      await fetch(`${this.baseUrl}/api/now/table/incident/${sysId}`, {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/api/now/table/incident/${encodeURIComponent(sysId)}`,
+      {
         method: "PATCH",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify({
           assignment_group: assignmentGroup,
@@ -144,44 +149,50 @@ export class ServiceNowIntegration {
           impact: 1,
           work_notes: "Incident escalated due to severity",
         }),
-      });
-    } catch (error) {
-      console.error("Failed to escalate ServiceNow incident:", error);
-      throw error;
+      },
+      { timeoutMs: 10000 }
+    );
+
+    if (!response.ok) {
+      throw new Error(`ServiceNow escalate error (${response.status}): ${response.text || "request failed"}`);
     }
   }
 
+  async verifyConnectivity(): Promise<{ ok: boolean; detail: string }> {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/api/now/table/incident?sysparm_limit=1`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: this.authHeader,
+          Accept: "application/json",
+        },
+      },
+      { timeoutMs: 8000 }
+    );
+    if (!response.ok) {
+      return { ok: false, detail: `HTTP ${response.status}: ${response.text.slice(0, 160)}` };
+    }
+    return { ok: true, detail: `Connected to ${this.baseUrl}` };
+  }
+
   private mapSeverityToUrgency(severity: string): number {
-    const mapping: Record<string, number> = {
-      critical: 1,
-      high: 2,
-      medium: 3,
-      low: 4,
-    };
+    const mapping: Record<string, number> = { critical: 1, high: 2, medium: 3, low: 4 };
     return mapping[severity] || 3;
   }
 
   private mapSeverityToImpact(severity: string): number {
-    const mapping: Record<string, number> = {
-      critical: 1,
-      high: 2,
-      medium: 3,
-      low: 4,
-    };
+    const mapping: Record<string, number> = { critical: 1, high: 2, medium: 3, low: 4 };
     return mapping[severity] || 3;
   }
 }
 
-/**
- * Create ServiceNow integration instance
- */
 export function createServiceNowIntegration(): ServiceNowIntegration | null {
-  const instance = process.env.SERVICENOW_INSTANCE;
-  const username = process.env.SERVICENOW_USERNAME;
-  const password = process.env.SERVICENOW_PASSWORD;
+  const instance = process.env.SERVICENOW_INSTANCE?.trim();
+  const username = process.env.SERVICENOW_USERNAME?.trim();
+  const password = process.env.SERVICENOW_PASSWORD?.trim();
 
   if (!instance || !username || !password) {
-    console.warn("ServiceNow integration not configured (missing SERVICENOW_INSTANCE, SERVICENOW_USERNAME, or SERVICENOW_PASSWORD)");
     return null;
   }
 

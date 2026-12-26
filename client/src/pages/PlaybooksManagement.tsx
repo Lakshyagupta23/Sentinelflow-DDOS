@@ -1,294 +1,210 @@
 import { useState } from "react";
+import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Zap, Play, History, Plus, AlertCircle, CheckCircle, Clock } from "lucide-react";
+import { Play, Plus, History, CheckCircle, AlertCircle, Clock } from "lucide-react";
 import { toast } from "sonner";
 import DashboardLayout from "@/components/DashboardLayout";
 
-const PLAYBOOK_TEMPLATES = [
+const STARTER_BLUEPRINTS = [
   {
     name: "Volumetric Attack Response",
-    attackType: "volumetric",
-    description: "Automated response for volumetric DDoS attacks",
+    attackType: "volumetric" as const,
+    description: "Creates DB rate-limit rule, dispatches notification, and triggers configured Slack/PagerDuty/Jira/ServiceNow.",
     steps: [
-      { action: "enable_rate_limiting", description: "Enable aggressive rate limiting" },
-      { action: "activate_cdn", description: "Activate CDN protection" },
-      { action: "block_suspicious_ips", description: "Block suspicious IPs" },
-      { action: "notify_team", description: "Notify security team" },
+      { action: "enable_rate_limiting", description: "Create global rate-limit mitigation rule", parameters: { threshold: 1000, duration: 3600 } },
+      { action: "notify_team", description: "Save database notification for SOC operator" },
+      { action: "slack", description: "Send alert to Slack if configured" },
+      { action: "pagerduty", description: "Create PagerDuty incident if configured" },
     ],
   },
   {
-    name: "Protocol Attack Response",
-    attackType: "protocol",
-    description: "Automated response for protocol-based attacks",
+    name: "Protocol Attack Escalation",
+    attackType: "protocol" as const,
+    description: "Logs IP block policy in DB and opens Jira / ServiceNow tickets when configured.",
     steps: [
-      { action: "enable_syn_cookies", description: "Enable SYN cookie protection" },
-      { action: "drop_malformed_packets", description: "Drop malformed packets" },
-      { action: "enable_connection_limits", description: "Limit concurrent connections" },
-      { action: "log_attack_vectors", description: "Log attack details" },
+      { action: "block_suspicious_ips", description: "Insert IP block rule in mitigation_rules" },
+      { action: "jira", description: "Create Jira REST v3 issue if configured" },
+      { action: "servicenow", description: "Create ServiceNow incident if configured" },
     ],
-  },
-  {
-    name: "Application Layer Response",
-    attackType: "application_layer",
-    description: "Automated response for application-layer attacks",
-    steps: [
-      { action: "enable_captcha", description: "Enable CAPTCHA challenges" },
-      { action: "throttle_api_endpoints", description: "Throttle API endpoints" },
-      { action: "enable_waf_rules", description: "Enable WAF rules" },
-      { action: "cache_responses", description: "Enable response caching" },
-    ],
-  },
-];
-
-const EXECUTION_HISTORY = [
-  {
-    id: 1,
-    playbookName: "Volumetric Attack Response",
-    status: "completed",
-    executedAt: "2026-06-02 14:32:15",
-    duration: "2m 45s",
-    result: "Successfully mitigated attack",
-  },
-  {
-    id: 2,
-    playbookName: "Protocol Attack Response",
-    status: "in_progress",
-    executedAt: "2026-06-02 15:18:42",
-    duration: "1m 12s",
-    result: "Executing mitigation steps",
-  },
-  {
-    id: 3,
-    playbookName: "Application Layer Response",
-    status: "completed",
-    executedAt: "2026-06-02 13:45:20",
-    duration: "1m 30s",
-    result: "Attack contained successfully",
   },
 ];
 
 export default function PlaybooksManagement() {
   const { user } = useAuth();
-  const [selectedPlaybook, setSelectedPlaybook] = useState<typeof PLAYBOOK_TEMPLATES[0] | null>(null);
-  const [showExecutionHistory, setShowExecutionHistory] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
+  const orgId = user?.organizationId ?? 1;
+  const utils = trpc.useUtils();
+  const [selectedPbId, setSelectedPbId] = useState<number | null>(null);
 
-  const handleExecutePlaybook = (playbookName: string) => {
-    toast.info(`Preview only: ${playbookName} uses sample templates. Use Playbook Builder to test configured playbooks.`);
-  };
+  const listQuery = trpc.playbooks.list.useQuery(
+    { organizationId: orgId },
+    { enabled: Boolean(user) }
+  );
+
+  const historyQuery = trpc.playbooks.history.useQuery(
+    { playbookId: selectedPbId ?? 0, limit: 20 },
+    { enabled: selectedPbId !== null }
+  );
+
+  const createMut = trpc.playbooks.create.useMutation({
+    onSuccess: (pb) => {
+      void utils.playbooks.list.invalidate();
+      toast.success(`Saved playbook "${pb.name}" to database`);
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const executeMut = trpc.playbooks.execute.useMutation({
+    onSuccess: (res) => {
+      void utils.playbooks.history.invalidate();
+      const summary = res.steps.map((s) => `${s.step}: ${s.status}`).join(" | ");
+      toast.success(`Executed (${res.status}): ${summary}`);
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const savedPlaybooks = listQuery.data ?? [];
 
   const getStatusIcon = (status: string) => {
-    switch (status) {
-      case "completed":
-        return <CheckCircle className="w-4 h-4 text-[#8a9a86]" />;
-      case "in_progress":
-        return <Clock className="w-4 h-4 text-[#d9c06c] animate-spin" />;
-      case "failed":
-        return <AlertCircle className="w-4 h-4 text-[#e05a5a]" />;
-      default:
-        return null;
-    }
+    if (status === "completed" || status === "success") return <CheckCircle className="w-4 h-4 text-[#8a9a86]" />;
+    if (status === "failed") return <AlertCircle className="w-4 h-4 text-[#e05a5a]" />;
+    return <Clock className="w-4 h-4 text-[#d9c06c]" />;
   };
 
   return (
     <DashboardLayout>
       <div className="space-y-8">
-        {/* Header */}
-        <div className="animate-fade-in-up border-l-2 border-[#c5a880] pl-4">
+        <div className="border-l-2 border-[#c5a880] pl-4">
           <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Response Playbooks</h1>
-          <p className="text-xs text-muted-foreground font-mono">Template preview catalog (sample data; use /playbook-builder for saved automations)</p>
+          <p className="text-xs text-muted-foreground font-mono">
+            Database-backed playbooks &amp; real execution history for organization #{orgId}. Unconfigured external steps report skipped honestly.
+          </p>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex gap-3 animate-fade-in-up">
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button className="bg-[#c5a880] text-[#0d0e12] hover:bg-[#b09670] font-mono text-xs uppercase tracking-wider rounded-none px-5 h-10">
-                <Plus className="w-4 h-4 mr-1.5" />
-                Create Custom Playbook
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="bg-[#13151a] border-[#c5a880]/20 rounded-none max-w-md">
-              <DialogHeader className="border-b border-[#c5a880]/10 pb-4">
-                <DialogTitle className="font-serif text-[#c5a880] uppercase tracking-wider text-sm">Create Custom Playbook</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4">
-                <div>
-                  <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Playbook Name</label>
-                  <Input placeholder="e.g., Custom DDoS Response" className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 font-mono text-xs mt-1" />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Description</label>
-                  <Textarea placeholder="Describe the playbook..." className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 font-mono text-xs mt-1" />
-                </div>
-                <div>
-                  <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Attack Type Target</label>
-                  <Select>
-                    <SelectTrigger className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 text-xs font-mono mt-1">
-                      <SelectValue placeholder="Select attack type" />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-none bg-[#13151a] border-[#c5a880]/15 font-mono text-xs">
-                      <SelectItem value="volumetric">Volumetric</SelectItem>
-                      <SelectItem value="protocol">Protocol</SelectItem>
-                      <SelectItem value="application_layer">Application Layer</SelectItem>
-                      <SelectItem value="custom">Custom</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button className="w-full bg-[#c5a880] text-[#0d0e12] hover:bg-[#b09670] font-mono text-xs uppercase tracking-wider rounded-none mt-2" onClick={() => setIsCreating(false)}>
-                  Create Playbook
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
-
-          <Button
-            variant="outline"
-            className="border-[#c5a880]/30 hover:bg-[#c5a880]/5 text-[#c5a880] rounded-none font-mono text-[10px] uppercase h-10 px-5"
-            onClick={() => setShowExecutionHistory(!showExecutionHistory)}
-          >
-            <History className="w-4 h-4 mr-2" />
-            Execution History Logs
-          </Button>
-        </div>
-
-        {/* Playbook Templates */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {PLAYBOOK_TEMPLATES.map((playbook, idx) => (
-            <Card
-              key={idx}
-              className="glass-card rounded-none border-[#c5a880]/15 hover:border-[#c5a880]/40 transition-all duration-300 cursor-pointer group"
-              onClick={() => setSelectedPlaybook(playbook)}
-            >
-              <div className="p-6">
-                <div className="flex items-start justify-between mb-4">
-                  <div>
-                    <h3 className="text-sm font-serif uppercase tracking-wider text-[#e2e8f0] group-hover:text-[#c5a880] transition-colors">{playbook.name}</h3>
-                    <Badge className="mt-2.5 border-[#c5a880]/35 text-[#c5a880] bg-[#c5a880]/5 rounded-none font-mono text-[8px] uppercase">
-                      {playbook.attackType.replace("_", " ")}
-                    </Badge>
-                  </div>
-                  <Zap className="w-4 h-4 text-[#c5a880] opacity-0 group-hover:opacity-100 transition-opacity" />
-                </div>
-
-                <p className="text-[10px] font-mono text-muted-foreground mb-4 min-h-[30px]">{playbook.description}</p>
-
-                <div className="space-y-2 mb-4 border-t border-[#c5a880]/10 pt-3">
-                  {playbook.steps.map((step, stepIdx) => (
-                    <div key={stepIdx} className="flex items-center gap-2 text-[9px] font-mono text-muted-foreground">
-                      <div className="w-1 h-1 rounded-none bg-[#c5a880]" />
-                      {step.description}
-                    </div>
-                  ))}
-                </div>
-
-                <Button
-                  className="w-full border border-[#c5a880]/30 bg-transparent hover:bg-[#c5a880]/5 text-[#c5a880] rounded-none font-mono text-[10px] uppercase h-8 mt-4"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleExecutePlaybook(playbook.name);
-                  }}
-                >
-                  <Play className="w-3 h-3 mr-1.5" />
-                  Execute Playbook
-                </Button>
-              </div>
+        <div className="space-y-3">
+          <h2 className="text-sm font-mono uppercase tracking-wider text-[#c5a880]">Saved Playbooks ({savedPlaybooks.length})</h2>
+          {listQuery.isLoading ? (
+            <Card className="rounded-none border-[#c5a880]/15 bg-[#13151a]/30 p-6 font-mono text-xs text-muted-foreground">
+              Loading playbooks from database...
             </Card>
-          ))}
+          ) : savedPlaybooks.length === 0 ? (
+            <Card className="rounded-none border-[#c5a880]/15 bg-[#13151a]/30 p-6 font-mono text-xs text-muted-foreground">
+              No saved playbooks yet. Load a starter blueprint below (saves directly to MySQL) or use Playbook Builder.
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {savedPlaybooks.map((pb) => {
+                const steps = Array.isArray(pb.steps) ? (pb.steps as Array<{ action: string; description: string }>) : [];
+                return (
+                  <Card key={pb.playbookId} className="rounded-none border-[#c5a880]/20 bg-[#13151a]/40">
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-2">
+                        <CardTitle className="font-serif text-[#c5a880] text-lg">{pb.name}</CardTitle>
+                        <Badge variant="outline" className="rounded-none font-mono text-[9px] uppercase border-[#c5a880]/30 text-[#c5a880]">
+                          {pb.attackType}
+                        </Badge>
+                      </div>
+                      <CardDescription className="text-xs">{pb.description || "No description"}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      <ul className="space-y-1 text-xs font-mono text-muted-foreground">
+                        {steps.map((s, idx) => (
+                          <li key={idx}>• [{s.action}] {s.description}</li>
+                        ))}
+                      </ul>
+                      <div className="flex gap-2 pt-2">
+                        <Button
+                          size="sm"
+                          className="bg-[#c5a880] text-[#0d0e12] rounded-none font-mono text-[10px] uppercase"
+                          disabled={executeMut.isPending}
+                          onClick={() => {
+                            setSelectedPbId(pb.id);
+                            executeMut.mutate({ playbookId: pb.id });
+                          }}
+                        >
+                          <Play className="w-3.5 h-3.5 mr-1" /> Execute
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="rounded-none font-mono text-[10px] uppercase border-[#c5a880]/30"
+                          onClick={() => setSelectedPbId(pb.id)}
+                        >
+                          <History className="w-3.5 h-3.5 mr-1" /> History
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Execution History */}
-        {showExecutionHistory && (
-          <Card className="glass-card rounded-none border-[#c5a880]/15 animate-fade-in">
-            <CardHeader className="border-b border-[#c5a880]/10 pb-4">
-              <CardTitle className="text-[#c5a880] font-serif text-sm tracking-wider uppercase flex items-center gap-2">
-                <History className="w-4 h-4" />
-                Recent Execution History Logs
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <div className="space-y-3">
-                {EXECUTION_HISTORY.map((execution) => (
-                  <div
-                    key={execution.id}
-                    className="flex items-center justify-between p-4 bg-[#13151a]/30 border border-[#c5a880]/10 rounded-none hover:border-[#c5a880]/30 transition-colors"
+        <div className="space-y-3">
+          <h2 className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Starter Blueprints (Click to Save to DB)</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {STARTER_BLUEPRINTS.map((bp) => (
+              <Card key={bp.name} className="rounded-none border-[#c5a880]/15 bg-[#13151a]/20">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base font-serif">{bp.name}</CardTitle>
+                  <CardDescription className="text-xs">{bp.description}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="rounded-none font-mono text-[10px] uppercase border-[#c5a880]/30 text-[#c5a880]"
+                    disabled={createMut.isPending}
+                    onClick={() => createMut.mutate({ organizationId: orgId, ...bp })}
                   >
-                    <div className="flex items-center gap-4 flex-1">
-                      {getStatusIcon(execution.status)}
-                      <div>
-                        <p className="font-serif text-xs uppercase tracking-wider text-[#e2e8f0]">{execution.playbookName}</p>
-                        <p className="text-[10px] font-mono text-muted-foreground mt-0.5">{execution.executedAt}</p>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <Badge
-                        className={
-                          execution.status === "completed"
-                            ? "border-[#8a9a86]/30 text-[#8a9a86] bg-[#8a9a86]/5 rounded-none font-mono text-[9px] uppercase px-1.5 py-0.5"
-                            : execution.status === "in_progress"
-                              ? "border-[#d9c06c]/30 text-[#d9c06c] bg-[#d9c06c]/5 rounded-none font-mono text-[9px] uppercase px-1.5 py-0.5 animate-pulse"
-                              : "border-[#e05a5a]/30 text-[#e05a5a] bg-[#e05a5a]/5 rounded-none font-mono text-[9px] uppercase px-1.5 py-0.5"
-                        }
-                      >
-                        {execution.status}
-                      </Badge>
-                      <p className="text-[9px] font-mono text-muted-foreground mt-1.5">{execution.duration}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
+                    <Plus className="w-3.5 h-3.5 mr-1" /> Save to Organization
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
 
-        {/* Playbook Details Modal */}
-        {selectedPlaybook && (
-          <Dialog open={!!selectedPlaybook} onOpenChange={() => setSelectedPlaybook(null)}>
-            <DialogContent className="bg-[#13151a] border-[#c5a880]/20 rounded-none max-w-2xl">
-              <DialogHeader className="border-b border-[#c5a880]/10 pb-4">
-                <DialogTitle className="font-serif text-[#c5a880] uppercase tracking-wider text-sm">{selectedPlaybook.name}</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 pt-4">
-                <div>
-                  <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1">Operational Summary</p>
-                  <p className="text-xs font-mono text-[#e2e8f0]">{selectedPlaybook.description}</p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-2">Automated Mitigation Sequences</p>
-                  <div className="space-y-2">
-                    {selectedPlaybook.steps.map((step, idx) => (
-                      <div key={idx} className="flex items-start gap-3 p-3 bg-[#13151a]/30 border border-[#c5a880]/10 rounded-none">
-                        <div className="flex items-center justify-center w-5 h-5 rounded-none border border-[#c5a880]/30 bg-[#c5a880]/5 text-[#c5a880] text-[10px] font-mono flex-shrink-0">
-                          {idx + 1}
+        {selectedPbId !== null && (
+          <div className="space-y-3">
+            <h2 className="text-sm font-mono uppercase tracking-wider text-[#c5a880]">
+              Execution History (Playbook #{selectedPbId})
+            </h2>
+            {(historyQuery.data ?? []).length === 0 ? (
+              <Card className="rounded-none border-[#c5a880]/15 bg-[#13151a]/25 p-5 font-mono text-xs text-muted-foreground">
+                No executions recorded in playbook_executions yet.
+              </Card>
+            ) : (
+              <div className="space-y-2">
+                {(historyQuery.data ?? []).map((ex) => {
+                  const res = (ex.result || {}) as { steps?: Array<{ step: string; status: string; detail: string }>; executionLog?: Array<{ actionId: string; status: string; message: string }> };
+                  const items = res.steps || res.executionLog?.map((l) => ({ step: l.actionId, status: l.status, detail: l.message })) || [];
+                  return (
+                    <Card key={ex.executionId} className="rounded-none border-[#c5a880]/15 bg-[#13151a]/30 p-4">
+                      <div className="flex items-center justify-between text-xs font-mono">
+                        <div className="flex items-center gap-2">
+                          {getStatusIcon(ex.status)}
+                          <span className="text-[#c5a880]">{ex.executionId}</span>
+                          <Badge variant="outline" className="rounded-none text-[9px] uppercase">{ex.status}</Badge>
                         </div>
-                        <div>
-                          <p className="font-serif text-xs uppercase tracking-wider text-[#e2e8f0]">{step.action}</p>
-                          <p className="text-[10px] font-mono text-muted-foreground mt-0.5">{step.description}</p>
-                        </div>
+                        <span className="text-muted-foreground">{new Date(ex.createdAt).toLocaleString()}</span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-                <Button
-                  className="w-full bg-[#c5a880] text-[#0d0e12] hover:bg-[#b09670] font-mono text-xs uppercase tracking-wider rounded-none mt-2"
-                  onClick={() => {
-                    handleExecutePlaybook(selectedPlaybook.name);
-                    setSelectedPlaybook(null);
-                  }}
-                >
-                  <Play className="w-4 h-4 mr-2" />
-                  Commit & Execute Playbook
-                </Button>
+                      {items.length > 0 && (
+                        <ul className="mt-2 space-y-1 text-[11px] font-mono text-muted-foreground">
+                          {items.map((it, i) => (
+                            <li key={i}>[{it.status.toUpperCase()}] {it.step}: {it.detail}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </Card>
+                  );
+                })}
               </div>
-            </DialogContent>
-          </Dialog>
+            )}
+          </div>
         )}
       </div>
     </DashboardLayout>

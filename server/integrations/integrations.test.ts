@@ -1,285 +1,149 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { SlackIntegration } from "./slack";
-import { PagerDutyIntegration } from "./pagerduty";
-import { SplunkIntegration } from "./splunk";
-import { IntegrationManager } from "./manager";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { JiraIntegration } from "./jira-real";
+import { ServiceNowIntegration } from "./servicenow-real";
+import { SlackIntegration } from "./slack-real";
+import { IntegrationManager, getIntegrationStatuses } from "./manager";
 
-describe("External Integrations", () => {
-  describe("Slack Integration", () => {
-    let slack: SlackIntegration;
+vi.mock("../_core/urlSafety", () => ({
+  assertSafeWebhookUrl: vi.fn(async (raw: string) => {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") throw new Error("Webhook URLs must use https://");
+    return u;
+  }),
+  safeOutboundFetch: vi.fn(async (url: string, init: RequestInit) => {
+    if (url.includes("api/3/issue") && !url.includes("/transitions") && !url.includes("/comment")) {
+      return { status: 201, ok: true, text: JSON.stringify({ key: "SEC-42", id: "10042" }) };
+    }
+    if (url.includes("/api/now/table/incident")) {
+      if (init.method === "POST") {
+        return {
+          status: 201,
+          ok: true,
+          text: JSON.stringify({ result: { number: "INC0012345", sys_id: "abc123", state: "1" } }),
+        };
+      }
+      return { status: 200, ok: true, text: JSON.stringify({ result: [] }) };
+    }
+    if (url.includes("slack.com/api/chat.postMessage")) {
+      return { status: 200, ok: true, text: JSON.stringify({ ok: true, ts: "1700000000.000100" }) };
+    }
+    if (url.includes("hooks.slack.com")) {
+      return { status: 200, ok: true, text: "ok" };
+    }
+    return { status: 404, ok: false, text: "Not found" };
+  }),
+}));
 
-    beforeEach(() => {
-      slack = new SlackIntegration({
-        webhookUrl: "https://hooks.slack.com/services/TEST/WEBHOOK/URL",
-        retryAttempts: 1,
-        retryDelayMs: 100,
-      });
-    });
+import { safeOutboundFetch } from "../_core/urlSafety";
 
-    it("should create Slack integration instance", () => {
-      expect(slack).toBeDefined();
-    });
+const ENV_KEYS = [
+  "JIRA_URL", "JIRA_USERNAME", "JIRA_API_TOKEN", "JIRA_PROJECT_KEY",
+  "SERVICENOW_INSTANCE", "SERVICENOW_USERNAME", "SERVICENOW_PASSWORD",
+  "SLACK_WEBHOOK_URL", "SLACK_BOT_TOKEN", "SLACK_CHANNEL",
+  "PAGERDUTY_API_KEY", "PAGERDUTY_SERVICE_ID",
+  "SPLUNK_HEC_URL", "SPLUNK_HEC_TOKEN",
+  "ALIENVAULT_OTX_API_KEY", "SHODAN_API_KEY", "ABUSEIPDB_API_KEY",
+];
 
-    it("should format attack alert message correctly", async () => {
-      const result = await slack.sendAttackAlert({
-        attackId: "attack-123",
-        type: "SYN Flood",
-        severity: "high",
-        sourceIp: "192.0.2.1",
-        targetIp: "203.0.113.1",
-        packetRate: 50000,
-        startTime: new Date().toISOString(),
-      });
+describe("Real External Integrations (wired)", () => {
+  const backup: Record<string, string | undefined> = {};
 
-      // Result will be false due to invalid webhook URL, but message formatting is tested
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format mitigation update message correctly", async () => {
-      const result = await slack.sendMitigationUpdate({
-        attackId: "attack-123",
-        status: "completed",
-        rulesApplied: 3,
-        trafficBlocked: 100000,
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format playbook notification correctly", async () => {
-      const result = await slack.sendPlaybookNotification({
-        playbookId: "playbook-1",
-        playbookName: "Auto-Mitigate SYN Flood",
-        status: "completed",
-        executionTime: 2500,
-        actionsExecuted: 5,
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    for (const k of ENV_KEYS) {
+      backup[k] = process.env[k];
+      delete process.env[k];
+    }
   });
 
-  describe("PagerDuty Integration", () => {
-    let pagerduty: PagerDutyIntegration;
-
-    beforeEach(() => {
-      pagerduty = new PagerDutyIntegration({
-        apiKey: "test-api-key",
-        serviceId: "test-service-id",
-        retryAttempts: 1,
-        retryDelayMs: 100,
-      });
-    });
-
-    it("should create PagerDuty integration instance", () => {
-      expect(pagerduty).toBeDefined();
-    });
-
-    it("should format attack incident correctly", async () => {
-      const result = await pagerduty.createAttackIncident({
-        attackId: "attack-123",
-        type: "SYN Flood",
-        severity: "critical",
-        sourceIp: "192.0.2.1",
-        targetIp: "203.0.113.1",
-        packetRate: 100000,
-      });
-
-      expect(result).toHaveProperty("success");
-      expect(result).toHaveProperty("incidentId");
-    });
-
-    it("should format playbook incident correctly", async () => {
-      const result = await pagerduty.createPlaybookIncident({
-        playbookId: "playbook-1",
-        playbookName: "Auto-Mitigate SYN Flood",
-        attackId: "attack-123",
-        status: "triggered",
-      });
-
-      expect(result).toHaveProperty("success");
-      expect(result).toHaveProperty("incidentId");
-    });
+  afterEach(() => {
+    for (const k of ENV_KEYS) {
+      if (backup[k] === undefined) delete process.env[k];
+      else process.env[k] = backup[k];
+    }
   });
 
-  describe("Splunk Integration", () => {
-    let splunk: SplunkIntegration;
-
-    beforeEach(() => {
-      splunk = new SplunkIntegration({
-        hecUrl: "https://splunk.example.com:8088",
-        hecToken: "test-hec-token",
-        index: "main",
-        source: "sentinelflow",
-        sourcetype: "json",
-        retryAttempts: 1,
-        retryDelayMs: 100,
-      });
+  it("JiraIntegration calls singular /rest/api/3/issue with ADF description JSON", async () => {
+    const jira = new JiraIntegration({
+      url: "https://acme.atlassian.net/",
+      username: "sec@acme.test",
+      apiToken: "tok",
+      projectKey: "SEC",
     });
 
-    it("should create Splunk integration instance", () => {
-      expect(splunk).toBeDefined();
-    });
+    const res = await jira.createIncident("atk_1", "critical", "SYN flood", "198.51.100.1");
+    expect(res.key).toBe("SEC-42");
+    expect(res.url).toBe("https://acme.atlassian.net/browse/SEC-42");
 
-    it("should format attack event correctly", async () => {
-      const result = await splunk.sendAttackEvent({
-        attackId: "attack-123",
-        type: "SYN Flood",
-        severity: "high",
-        sourceIp: "192.0.2.1",
-        targetIp: "203.0.113.1",
-        packetRate: 50000,
-        startTime: new Date().toISOString(),
-        protocol: "TCP",
-        port: 443,
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format mitigation event correctly", async () => {
-      const result = await splunk.sendMitigationEvent({
-        attackId: "attack-123",
-        status: "completed",
-        rulesApplied: 3,
-        trafficBlocked: 100000,
-        duration: 2500,
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format playbook event correctly", async () => {
-      const result = await splunk.sendPlaybookEvent({
-        playbookId: "playbook-1",
-        playbookName: "Auto-Mitigate SYN Flood",
-        attackId: "attack-123",
-        status: "completed",
-        executionTime: 2500,
-        actionsExecuted: 5,
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format threat intelligence event correctly", async () => {
-      const result = await splunk.sendThreatIntelEvent({
-        ipAddress: "192.0.2.1",
-        reputation: 85,
-        threatLevel: "high",
-        sources: ["AlienVault OTX", "Shodan"],
-        malware: ["Mirai", "Botnet"],
-        botnets: ["Mirai", "Emotet"],
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should format alert event correctly", async () => {
-      const result = await splunk.sendAlertEvent({
-        alertId: "alert-1",
-        alertName: "High Traffic Volume",
-        severity: "high",
-        message: "Traffic volume exceeded threshold",
-        triggeredBy: "alert-rule-1",
-      });
-
-      expect(typeof result).toBe("boolean");
-    });
-
-    it("should send multiple events in batch", async () => {
-      const events = [
-        {
-          sourcetype: "ddos_attack",
-          event: { attack_id: "attack-1", type: "SYN Flood" },
-        },
-        {
-          sourcetype: "ddos_attack",
-          event: { attack_id: "attack-2", type: "UDP Flood" },
-        },
-      ];
-
-      const result = await splunk.sendEvents(events);
-      expect(typeof result).toBe("number");
-    });
+    const [calledUrl, init] = vi.mocked(safeOutboundFetch).mock.calls[0];
+    expect(calledUrl).toBe("https://acme.atlassian.net/rest/api/3/issue");
+    const parsed = JSON.parse(String(init.body));
+    expect(parsed.fields.description.type).toBe("doc");
+    expect(parsed.fields.description.version).toBe(1);
   });
 
-  describe("Integration Manager", () => {
-    let manager: IntegrationManager;
-
-    beforeEach(() => {
-      manager = new IntegrationManager();
+  it("JiraIntegration calls singular /comment endpoint", async () => {
+    const jira = new JiraIntegration({
+      url: "https://acme.atlassian.net",
+      username: "sec@acme.test",
+      apiToken: "tok",
+      projectKey: "SEC",
     });
+    vi.mocked(safeOutboundFetch).mockResolvedValueOnce({ status: 201, ok: true, text: "{}" });
+    await jira.addComment("SEC-42", "Mitigation applied");
+    const [calledUrl] = vi.mocked(safeOutboundFetch).mock.calls[0];
+    expect(calledUrl).toBe("https://acme.atlassian.net/rest/api/3/issue/SEC-42/comment");
+  });
 
-    it("should create integration manager", () => {
-      expect(manager).toBeDefined();
+  it("ServiceNowIntegration normalizes instance and throws on non-OK updates", async () => {
+    const snow = new ServiceNowIntegration({
+      instance: "dev12345",
+      username: "admin",
+      password: "pw",
     });
+    const inc = await snow.createIncident("atk_2", "high", "UDP flood", "203.0.113.5");
+    expect(inc.number).toBe("INC0012345");
+    expect(inc.url).toContain("https://dev12345.service-now.com/");
 
-    it("should return integration status", () => {
-      const status = manager.getStatus();
-      expect(status).toHaveProperty("slack");
-      expect(status).toHaveProperty("pagerduty");
-      expect(status).toHaveProperty("splunk");
-    });
+    vi.mocked(safeOutboundFetch).mockResolvedValueOnce({ status: 403, ok: false, text: "Forbidden" });
+    await expect(snow.updateIncident("abc123", "resolved", "done")).rejects.toThrow(/403/);
+  });
 
-    it("should handle attack notification", async () => {
-      await expect(
-        manager.notifyAttack({
-          attackId: "attack-123",
-          type: "SYN Flood",
-          severity: "high",
-          sourceIp: "192.0.2.1",
-          targetIp: "203.0.113.1",
-          packetRate: 50000,
-          startTime: new Date().toISOString(),
-        })
-      ).resolves.toBeUndefined();
-    });
+  it("SlackIntegration supports both Bot Token API and Incoming Webhook", async () => {
+    const bot = new SlackIntegration({ botToken: "test-bot-token", channel: "#soc" });
+    const botRes = await bot.sendAlert("Test", "Hello", "high");
+    expect(botRes.ok).toBe(true);
+    expect(vi.mocked(safeOutboundFetch).mock.calls[0][0]).toBe("https://slack.com/api/chat.postMessage");
 
-    it("should handle mitigation notification", async () => {
-      await expect(
-        manager.notifyMitigation({
-          attackId: "attack-123",
-          status: "completed",
-          rulesApplied: 3,
-          trafficBlocked: 100000,
-        })
-      ).resolves.toBeUndefined();
-    });
+    const hook = new SlackIntegration({ webhookUrl: "https://hooks.slack.com/services/T/B/X" });
+    const hookRes = await hook.sendAlert("Test", "Hello", "low");
+    expect(hookRes.ok).toBe(true);
+  });
 
-    it("should handle playbook notification", async () => {
-      await expect(
-        manager.notifyPlaybook({
-          playbookId: "playbook-1",
-          playbookName: "Auto-Mitigate SYN Flood",
-          attackId: "attack-123",
-          status: "completed",
-          executionTime: 2500,
-          actionsExecuted: 5,
-        })
-      ).resolves.toBeUndefined();
+  it("IntegrationManager reports honest skipped status when credentials are missing", async () => {
+    const mgr = new IntegrationManager();
+    const results = await mgr.notifyAttack({
+      attackId: "atk_9",
+      type: "volumetric",
+      severity: "critical",
+      sourceIp: "198.51.100.9",
+      targetIp: "https://api.acme.test",
+      packetRate: 5000,
+      trafficVolume: 120,
+      startTime: new Date().toISOString(),
     });
+    expect(results).toHaveLength(5);
+    expect(results.every((r) => r.status === "skipped")).toBe(true);
+  });
 
-    it("should handle threat intel notification", async () => {
-      await expect(
-        manager.notifyThreatIntel({
-          ipAddress: "192.0.2.1",
-          reputation: 85,
-          threatLevel: "high",
-          sources: ["AlienVault OTX"],
-        })
-      ).resolves.toBeUndefined();
-    });
-
-    it("should handle alert notification", async () => {
-      await expect(
-        manager.notifyAlert({
-          alertId: "alert-1",
-          alertName: "High Traffic",
-          severity: "high",
-          message: "Traffic exceeded threshold",
-        })
-      ).resolves.toBeUndefined();
-    });
+  it("getIntegrationStatuses never leaks secret values and flags missing env vars", () => {
+    process.env.JIRA_URL = "https://acme.atlassian.net";
+    process.env.JIRA_API_TOKEN = "SUPER_SECRET_SHOULD_NOT_APPEAR";
+    const statuses = getIntegrationStatuses();
+    const json = JSON.stringify(statuses);
+    expect(json).not.toContain("SUPER_SECRET_SHOULD_NOT_APPEAR");
+    const jira = statuses.find((s) => s.provider === "jira")!;
+    expect(jira.configured).toBe(false);
+    expect(jira.missingEnvVars).toEqual(["JIRA_USERNAME"]);
   });
 });

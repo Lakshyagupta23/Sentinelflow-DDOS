@@ -1,9 +1,10 @@
 /**
- * Real Jira REST API Integration
- * Requires: JIRA_URL, JIRA_USERNAME, JIRA_API_TOKEN
+ * Real Jira Cloud / Server REST API v3 Integration
+ * Requires: JIRA_URL, JIRA_USERNAME, JIRA_API_TOKEN (optional: JIRA_PROJECT_KEY)
  */
 
 import { ErrorRecovery } from "../error-handler";
+import { safeOutboundFetch } from "../_core/urlSafety";
 
 export interface JiraConfig {
   url: string;
@@ -19,18 +20,28 @@ export interface JiraIncident {
   status: string;
 }
 
+function toAdfDocument(text: string) {
+  return {
+    version: 1,
+    type: "doc",
+    content: text.split(/\n+/).map((line) => ({
+      type: "paragraph",
+      content: [{ type: "text", text: line || " " }],
+    })),
+  };
+}
+
 export class JiraIntegration {
   private config: JiraConfig;
+  private baseUrl: string;
   private authHeader: string;
 
   constructor(config: JiraConfig) {
     this.config = config;
+    this.baseUrl = config.url.replace(/\/+$/, "");
     this.authHeader = `Basic ${Buffer.from(`${config.username}:${config.apiToken}`).toString("base64")}`;
   }
 
-  /**
-   * Create incident in Jira with retry logic
-   */
   async createIncident(
     attackId: string,
     severity: string,
@@ -42,7 +53,9 @@ export class JiraIntegration {
       fields: {
         project: { key: this.config.projectKey },
         summary: `DDoS Attack Detected: ${attackId}`,
-        description: `Attack ID: ${attackId}\nSeverity: ${severity}\nSource IP: ${sourceIp}\n\n${description}`,
+        description: toAdfDocument(
+          `Attack ID: ${attackId}\nSeverity: ${severity}\nSource IP: ${sourceIp}\n\n${description}`
+        ),
         issuetype: { name: issueType },
         priority: { name: this.mapSeverityToPriority(severity) },
         labels: ["ddos-attack", "automated", "sentinelflow"],
@@ -51,102 +64,100 @@ export class JiraIntegration {
 
     return ErrorRecovery.retryWithBackoff(
       async () => {
-        const response = await fetch(`${this.config.url}/rest/api/3/issues`, {
-          method: "POST",
-          headers: {
-            Authorization: this.authHeader,
-            "Content-Type": "application/json",
+        const response = await safeOutboundFetch(
+          `${this.baseUrl}/rest/api/3/issue`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: this.authHeader,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify(body),
           },
-          body: JSON.stringify(body),
-        });
+          { timeoutMs: 10000 }
+        );
 
         if (!response.ok) {
-          throw new Error(`Jira API error: ${response.statusText}`);
+          throw new Error(`Jira API error (${response.status}): ${response.text || "request failed"}`);
         }
 
-        const data = await response.json() as any;
+        const data = JSON.parse(response.text) as { key: string; id: string };
         return {
           key: data.key,
           id: data.id,
-          url: `${this.config.url}/browse/${data.key}`,
+          url: `${this.baseUrl}/browse/${data.key}`,
           status: "created",
         };
       },
       3,
-      100
-    ).catch((error) => {
-      console.error("Failed to create Jira incident after retries:", error);
-      throw error;
-    });
+      150
+    );
   }
 
-  /**
-   * Update incident status
-   */
-  async updateIncident(issueKey: string, status: string): Promise<void> {
-    const transitions: Record<string, string> = {
-      resolved: "3",
-      closed: "5",
-      in_progress: "4",
-    };
-
-    const transitionId = transitions[status] || "3";
-
-    try {
-      await fetch(`${this.config.url}/rest/api/3/issues/${issueKey}/transitions`, {
+  async updateIncident(issueKey: string, transitionId: string): Promise<void> {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`,
+      {
         method: "POST",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify({
           transition: { id: transitionId },
         }),
-      });
-    } catch (error) {
-      console.error("Failed to update Jira incident:", error);
-      throw error;
+      },
+      { timeoutMs: 10000 }
+    );
+
+    if (!response.ok) {
+      throw new Error(`Jira transition error (${response.status}): ${response.text || "request failed"}`);
     }
   }
 
-  /**
-   * Add comment to incident
-   */
   async addComment(issueKey: string, comment: string): Promise<void> {
-    try {
-      await fetch(`${this.config.url}/rest/api/3/issues/${issueKey}/comments`, {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`,
+      {
         method: "POST",
         headers: {
           Authorization: this.authHeader,
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
-        body: JSON.stringify({
-          body: {
-            version: 1,
-            type: "doc",
-            content: [
-              {
-                type: "paragraph",
-                content: [
-                  {
-                    type: "text",
-                    text: comment,
-                  },
-                ],
-              },
-            ],
-          },
-        }),
-      });
-    } catch (error) {
-      console.error("Failed to add Jira comment:", error);
-      throw error;
+        body: JSON.stringify({ body: toAdfDocument(comment) }),
+      },
+      { timeoutMs: 10000 }
+    );
+
+    if (!response.ok) {
+      throw new Error(`Jira comment error (${response.status}): ${response.text || "request failed"}`);
     }
+  }
+
+  async verifyConnectivity(): Promise<{ ok: boolean; detail: string }> {
+    const response = await safeOutboundFetch(
+      `${this.baseUrl}/rest/api/3/myself`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: this.authHeader,
+          Accept: "application/json",
+        },
+      },
+      { timeoutMs: 8000 }
+    );
+    if (!response.ok) {
+      return { ok: false, detail: `HTTP ${response.status}: ${response.text.slice(0, 160)}` };
+    }
+    return { ok: true, detail: `Authenticated to ${this.baseUrl} (project ${this.config.projectKey})` };
   }
 
   private mapSeverityToIssueType(severity: string): string {
     const mapping: Record<string, string> = {
-      critical: "Incident",
+      critical: "Bug",
       high: "Bug",
       medium: "Task",
       low: "Task",
@@ -165,17 +176,13 @@ export class JiraIntegration {
   }
 }
 
-/**
- * Create Jira integration instance
- */
 export function createJiraIntegration(): JiraIntegration | null {
-  const url = process.env.JIRA_URL;
-  const username = process.env.JIRA_USERNAME;
-  const apiToken = process.env.JIRA_API_TOKEN;
-  const projectKey = process.env.JIRA_PROJECT_KEY || "SEC";
+  const url = process.env.JIRA_URL?.trim();
+  const username = process.env.JIRA_USERNAME?.trim();
+  const apiToken = process.env.JIRA_API_TOKEN?.trim();
+  const projectKey = process.env.JIRA_PROJECT_KEY?.trim() || "SEC";
 
   if (!url || !username || !apiToken) {
-    console.warn("Jira integration not configured (missing JIRA_URL, JIRA_USERNAME, or JIRA_API_TOKEN)");
     return null;
   }
 

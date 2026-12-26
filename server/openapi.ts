@@ -10,8 +10,8 @@ export const openApiSpec = {
       "Enterprise-grade DDoS and traffic anomaly detection platform with real-time monitoring, attack forensics, mitigation controls, and threat intelligence.",
     version: "1.0.0",
     contact: {
-      name: "SentinelFlow Support",
-      url: "https://sentinelflow.io/support",
+      name: "SentinelFlow Repository",
+      url: "https://github.com/Lakshyagupta23/Sentinelflow-DDOS",
     },
     license: {
       name: "MIT",
@@ -62,6 +62,30 @@ export const openApiSpec = {
     },
   ],
   paths: {
+    "/health": {
+      get: {
+        tags: ["Traffic Metrics"],
+        summary: "Platform health status",
+        description: "Returns live database connectivity and FastAPI ML model status.",
+        responses: {
+          "200": { description: "Database connected" },
+          "503": { description: "Database unavailable" },
+        },
+      },
+    },
+    "/ingest/telemetry": {
+      post: {
+        tags: ["Traffic Metrics"],
+        summary: "Ingest real telemetry sample",
+        description: "Requires X-API-Key or Bearer INGEST_API_KEY (or ML_API_KEY). Persists traffic_metrics, calls ML /predict, broadcasts WebSockets, and dispatches configured integrations on anomaly.",
+        responses: {
+          "201": { description: "Telemetry ingested" },
+          "400": { description: "Validation failed" },
+          "401": { description: "Unauthorized" },
+          "503": { description: "Ingest key not configured" },
+        },
+      },
+    },
     "/trpc/attacks.list": {
       post: {
         tags: ["Attacks"],

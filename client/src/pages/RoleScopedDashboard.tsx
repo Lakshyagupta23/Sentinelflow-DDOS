@@ -55,6 +55,7 @@ export default function RoleScopedDashboard() {
   const userRole = (user?.role as keyof typeof roleViewConfig) || "user";
   const config = roleViewConfig[userRole] || roleViewConfig.admin;
 
+  const ongoingAttacks = attacksQuery.data ?? [];
   const trafficData = trafficQuery.data?.map((m: any) => ({
     time: new Date(m.timestamp).toLocaleTimeString(),
     volume: parseFloat(m.trafficVolume),
@@ -91,15 +92,15 @@ export default function RoleScopedDashboard() {
             </CardContent>
           </Card>
 
-          {/* Security Analyst - Detection Accuracy */}
+          {/* Security Analyst - ML Engine */}
           {config.showMetrics.includes("detection") && (
             <Card className="card-elevated">
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-medium text-muted-foreground">Detection Accuracy</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">ML Detector</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">98.5%</div>
-                <p className="text-xs text-muted-foreground mt-1">False positive rate: 0.2%</p>
+                <div className="text-3xl font-bold">iForest</div>
+                <p className="text-xs text-muted-foreground mt-1">150 trees (synthetic baseline)</p>
               </CardContent>
             </Card>
           )}
@@ -111,21 +112,21 @@ export default function RoleScopedDashboard() {
                 <CardTitle className="text-sm font-medium text-muted-foreground">Mitigation Status</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-green-600">Active</div>
-                <p className="text-xs text-muted-foreground mt-1">4 rules engaged</p>
+                <div className="text-3xl font-bold text-green-600">{ongoingAttacks.length > 0 ? "Monitoring" : "Standby"}</div>
+                <p className="text-xs text-muted-foreground mt-1">{ongoingAttacks.length} ongoing incident(s)</p>
               </CardContent>
             </Card>
           )}
 
-          {/* IT Manager - System Uptime */}
+          {/* IT Manager - Active Threat Posture */}
           {config.showMetrics.includes("uptime") && (
             <Card className="card-elevated">
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-medium text-muted-foreground">System Uptime</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">Active Incidents</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-green-600">99.99%</div>
-                <p className="text-xs text-muted-foreground mt-1">Protected infrastructure</p>
+                <div className="text-3xl font-bold">{ongoingAttacks.length}</div>
+                <p className="text-xs text-muted-foreground mt-1">Live count from attacks table</p>
               </CardContent>
             </Card>
           )}

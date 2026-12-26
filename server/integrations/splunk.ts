@@ -1,4 +1,5 @@
 import axios from "axios";
+import { assertSafeWebhookUrl } from "../_core/urlSafety";
 
 export interface SplunkEvent {
   time?: number;
@@ -57,10 +58,12 @@ export class SplunkIntegration {
       event: event.event,
     };
 
+    await assertSafeWebhookUrl(this.hecUrl);
     for (let attempt = 0; attempt < this.retryAttempts; attempt++) {
       try {
-        const response = await axios.post(`${this.hecUrl}/services/collector`, payload, {
+        const response = await axios.post(`${this.hecUrl.replace(/\/+$/, "")}/services/collector`, payload, {
           timeout: 10000,
+          maxRedirects: 0,
           headers: {
             Authorization: `Splunk ${this.hecToken}`,
             "Content-Type": "application/json",

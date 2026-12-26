@@ -1,11 +1,17 @@
 import { Button } from "@/components/ui/button";
 import { getLoginUrl } from "@/const";
+import { trpc } from "@/lib/trpc";
 import { Shield, Lock, Activity, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThreeDExplodedNodes from "@/components/ThreeDExplodedNodes";
 
 export default function Home() {
   const [isScrolled, setIsScrolled] = useState(false);
+  const statusQuery = trpc.system.publicStatus.useQuery(undefined, {
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const live = statusQuery.data;
 
   useEffect(() => {
     const handleScroll = () => {
@@ -108,19 +114,25 @@ export default function Home() {
                 </a>
               </div>
 
-              {/* Stats Block */}
+              {/* Live Status Block (real backend counts & ML health) */}
               <div className="grid grid-cols-3 border border-[#c5a880]/15 divide-x divide-[#c5a880]/15 bg-[#13151a]/20">
                 <div className="p-4 text-center">
-                  <div className="font-mono text-lg font-bold text-[#c5a880]">99.99%</div>
-                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">UPTIME_SLA</div>
+                  <div className="font-mono text-lg font-bold text-[#c5a880]">
+                    {live ? (live.dbConnected ? live.attackCount.toLocaleString() : "OFFLINE") : "..."}
+                  </div>
+                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">LOGGED_ATTACKS</div>
                 </div>
                 <div className="p-4 text-center">
-                  <div className="font-mono text-lg font-bold text-[#c5a880]">&lt;1.2ms</div>
-                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ANALYSIS_LT</div>
+                  <div className="font-mono text-lg font-bold text-[#c5a880]">
+                    {live ? (live.dbConnected ? live.activeRuleCount.toLocaleString() : "OFFLINE") : "..."}
+                  </div>
+                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ACTIVE_RULES</div>
                 </div>
                 <div className="p-4 text-center">
-                  <div className="font-mono text-lg font-bold text-[#c5a880]">1M+</div>
-                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">BLOCKED_ATTACKS</div>
+                  <div className="font-mono text-lg font-bold text-[#c5a880]">
+                    {live ? live.mlStatus.toUpperCase() : "..."}
+                  </div>
+                  <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">ML_ENGINE</div>
                 </div>
               </div>
             </div>
@@ -195,16 +207,22 @@ export default function Home() {
             <div className="relative">
               <div className="hud-border bg-[#13151a]/40 p-6 space-y-4">
                 <div className="flex items-center justify-between p-3 border border-border bg-[#0c0d10] font-mono text-[10px]">
-                  <span>VOLUMETRIC_THRESHOLD:</span>
-                  <span className="text-red-500 font-bold">12,000 GBPS</span>
+                  <span>TELEMETRY_ROWS:</span>
+                  <span className="text-[#c5a880] font-bold">
+                    {live ? live.metricCount.toLocaleString() : "CHECKING..."}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between p-3 border border-border bg-[#0c0d10] font-mono text-[10px]">
-                  <span>RESPONSE_DAEMON:</span>
-                  <span className="text-[#c5a880]">MITIGATION_ACTIVE</span>
+                  <span>TRAFFIC_SIMULATOR:</span>
+                  <span className="text-[#c5a880]">
+                    {live ? (live.simulatorEnabled ? "DEMO_ENABLED" : "DISABLED_LIVE_ONLY") : "CHECKING..."}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between p-3 border border-border bg-[#0c0d10] font-mono text-[10px]">
                   <span>ANOMALY_ENGINE:</span>
-                  <span className="text-green-500">SYSTEM_NOMINAL</span>
+                  <span className={live?.mlStatus === "healthy" ? "text-green-500" : "text-amber-500"}>
+                    {live ? (live.mlModelLoaded ? "MODEL_LOADED" : live.mlStatus.toUpperCase()) : "CHECKING..."}
+                  </span>
                 </div>
               </div>
             </div>

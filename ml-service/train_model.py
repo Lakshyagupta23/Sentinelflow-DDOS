@@ -69,13 +69,20 @@ def generate_anomalous_data(n_samples=100):
 
 def train_model():
     print("Generating training data...")
-    df_normal = generate_normal_data(1200)
-    df_anomalous = generate_anomalous_data(150)
+    df_normal = generate_normal_data(2000)
+    df_anomalous = generate_anomalous_data(250)
     
-    # Train IsolationForest on normal data (semi-supervised)
-    print("Training Isolation Forest model...")
-    model = IsolationForest(n_estimators=100, contamination=0.02, random_state=42)
-    model.fit(df_normal)
+    # Train IsolationForest on realistic unsupervised traffic distribution
+    print("Training Isolation Forest model on multi-vector telemetry...")
+    df_combined = pd.concat([df_normal, df_anomalous], ignore_index=True)
+    contamination = len(df_anomalous) / len(df_combined)
+    model = IsolationForest(
+        n_estimators=150,
+        contamination=contamination,
+        max_samples=256,
+        random_state=42
+    )
+    model.fit(df_combined)
     
     # Verify predictions: 1 is normal, -1 is anomalous
     preds_normal = model.predict(df_normal)
@@ -84,8 +91,8 @@ def train_model():
     normal_accuracy = np.sum(preds_normal == 1) / len(df_normal)
     anomaly_detection_rate = np.sum(preds_anomalous == -1) / len(df_anomalous)
     
-    print(f"Normal accuracy (should be high, ~98%): {normal_accuracy * 100:.2f}%")
-    print(f"Anomaly detection rate (should be high, ~100%): {anomaly_detection_rate * 100:.2f}%")
+    print(f"Normal accuracy: {normal_accuracy * 100:.2f}%")
+    print(f"Anomaly detection rate: {anomaly_detection_rate * 100:.2f}%")
     
     # Save the model
     model_path = os.path.join(os.path.dirname(__file__), "model.joblib")

@@ -150,20 +150,97 @@ export async function executePlaybook(input: {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
+  const [pb] = await db
+    .select()
+    .from(playbooks)
+    .where(eq(playbooks.id, input.playbookId))
+    .limit(1);
+  if (!pb) throw new Error("Playbook not found");
+
   const executionId = `exec_${nanoid(12)}`;
-  const now = new Date();
+  const startTime = new Date();
+  const steps = Array.isArray(pb.steps) ? (pb.steps as Array<{ action?: string; type?: string; description?: string; parameters?: Record<string, any>; config?: Record<string, any> }>) : [];
+  const stepResults: Array<{ step: string; status: "success" | "skipped" | "failed"; detail: string }> = [];
+
+  const { notifications, mitigationRules } = await import("../drizzle/schema");
+  const { integrationManager } = await import("./integrations/manager");
+
+  for (const step of steps) {
+    const actionKey = String(step.action || step.type || "unknown");
+    const params = step.parameters || step.config || {};
+    try {
+      if (actionKey === "notify_team" || actionKey === "notification") {
+        await db.insert(notifications).values({
+          notificationId: `notif_${nanoid(10)}`,
+          userId: input.executedBy,
+          organizationId: pb.organizationId,
+          type: "playbook_executed",
+          title: `Playbook: ${pb.name}`,
+          message: String(step.description || params.message || `Executed step ${actionKey}`),
+          severity: "medium",
+          isRead: false,
+        });
+        stepResults.push({ step: actionKey, status: "success", detail: "Notification saved to database" });
+      } else if (actionKey === "enable_rate_limiting" || actionKey === "block_suspicious_ips" || actionKey === "enable_captcha" || actionKey === "mitigation") {
+        const ruleType = actionKey === "block_suspicious_ips" ? "ip_block" : actionKey === "enable_captcha" ? "captcha_challenge" : "rate_limit";
+        await db.insert(mitigationRules).values({
+          ruleId: `rule_${nanoid(10)}`,
+          type: ruleType,
+          target: String(params.target || "global-policy"),
+          isActive: true,
+          threshold: params.threshold ? Number(params.threshold) : 1000,
+          duration: params.duration ? Number(params.duration) : 3600,
+          createdBy: input.executedBy,
+        });
+        stepResults.push({ step: actionKey, status: "success", detail: `Mitigation rule (${ruleType}) stored in database` });
+      } else if (["slack", "pagerduty", "splunk", "jira", "servicenow"].includes(actionKey)) {
+        const dispatched = await integrationManager.dispatchToProvider(actionKey as any, {
+          attackId: input.attackId ? String(input.attackId) : executionId,
+          type: pb.attackType,
+          severity: "medium",
+          sourceIp: String(params.sourceIp || "unknown"),
+          targetUrl: String(params.target || "unknown"),
+          trafficVolume: Number(params.trafficVolume || 0),
+          packetRate: Number(params.packetRate || 0),
+          description: String(step.description || `Triggered by playbook ${pb.name}`),
+        });
+        stepResults.push({
+          step: actionKey,
+          status: dispatched.status === "sent" ? "success" : dispatched.status,
+          detail: dispatched.detail,
+        });
+      } else {
+        stepResults.push({
+          step: actionKey,
+          status: "skipped",
+          detail: `Action "${actionKey}" requires external edge/WAF adapter (not executed on host kernel).`,
+        });
+      }
+    } catch (err) {
+      stepResults.push({
+        step: actionKey,
+        status: "failed",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  const failed = stepResults.some((s) => s.status === "failed");
+  const endTime = new Date();
+  const finalStatus = failed ? "failed" : "completed";
 
   await db.insert(playbookExecutions).values({
     executionId,
     playbookId: input.playbookId,
     attackId: input.attackId,
     executedBy: input.executedBy,
-    status: "in_progress",
-    startTime: now,
-    result: { steps: [], status: "in_progress" } as any,
+    status: finalStatus,
+    startTime,
+    endTime,
+    result: { steps: stepResults, status: finalStatus } as any,
   });
 
-  return { executionId, status: "in_progress", startTime: now };
+  return { executionId, status: finalStatus, startTime, endTime, steps: stepResults };
 }
 
 export async function completePlaybookExecution(input: {

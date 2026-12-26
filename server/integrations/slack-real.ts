@@ -1,9 +1,10 @@
 /**
  * Real Slack API Integration
- * Requires: SLACK_WEBHOOK_URL or SLACK_BOT_TOKEN
+ * Supports either SLACK_WEBHOOK_URL (SSRF-validated HTTPS) or SLACK_BOT_TOKEN + SLACK_CHANNEL.
  */
 
 import { ErrorRecovery } from "../error-handler";
+import { safeOutboundFetch } from "../_core/urlSafety";
 
 export interface SlackConfig {
   webhookUrl?: string;
@@ -24,9 +25,6 @@ export class SlackIntegration {
     this.config = config;
   }
 
-  /**
-   * Send attack notification to Slack
-   */
   async sendAttackNotification(
     attackId: string,
     severity: string,
@@ -38,6 +36,7 @@ export class SlackIntegration {
     const emoji = this.getSeverityEmoji(severity);
 
     const message = {
+      text: `${emoji} DDoS Attack Detected (${severity.toUpperCase()}) - ${attackId}`,
       blocks: [
         {
           type: "header",
@@ -50,58 +49,19 @@ export class SlackIntegration {
         {
           type: "section",
           fields: [
-            {
-              type: "mrkdwn",
-              text: `*Attack ID:*\n${attackId}`,
-            },
-            {
-              type: "mrkdwn",
-              text: `*Severity:*\n${severity.toUpperCase()}`,
-            },
-            {
-              type: "mrkdwn",
-              text: `*Source IP:*\n${sourceIp}`,
-            },
-            {
-              type: "mrkdwn",
-              text: `*Traffic:*\n${traffic} Gbps`,
-            },
-            {
-              type: "mrkdwn",
-              text: `*Target:*\n${targetUrl}`,
-            },
-            {
-              type: "mrkdwn",
-              text: `*Timestamp:*\n${new Date().toISOString()}`,
-            },
+            { type: "mrkdwn", text: `*Attack ID:*\n${attackId}` },
+            { type: "mrkdwn", text: `*Severity:*\n${severity.toUpperCase()}` },
+            { type: "mrkdwn", text: `*Source IP:*\n${sourceIp}` },
+            { type: "mrkdwn", text: `*Traffic:*\n${traffic} Gbps` },
+            { type: "mrkdwn", text: `*Target:*\n${targetUrl}` },
+            { type: "mrkdwn", text: `*Timestamp:*\n${new Date().toISOString()}` },
           ],
-        },
-        {
-          type: "divider",
-        },
-        {
-          type: "section",
-          text: {
-            type: "mrkdwn",
-            text: "🔴 *Mitigation Status:* Automated response initiated",
-          },
         },
       ],
       attachments: [
         {
           color,
-          fields: [
-            {
-              title: "Status",
-              value: "Active Mitigation",
-              short: true,
-            },
-            {
-              title: "Response Time",
-              value: "< 100ms",
-              short: true,
-            },
-          ],
+          fields: [{ title: "Status", value: "Alert Dispatched", short: true }],
         },
       ],
     };
@@ -109,9 +69,6 @@ export class SlackIntegration {
     return this.sendMessage(message);
   }
 
-  /**
-   * Send mitigation update to Slack
-   */
   async sendMitigationUpdate(
     attackId: string,
     status: string,
@@ -119,12 +76,13 @@ export class SlackIntegration {
     mitigationTime: number
   ): Promise<SlackMessage> {
     const message = {
+      text: `Mitigation update for ${attackId}: ${status}`,
       blocks: [
         {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `✅ *Mitigation Update*\n\n*Attack ID:* ${attackId}\n*Status:* ${status}\n*Blocked Traffic:* ${blockedTraffic} Gbps\n*Mitigation Time:* ${mitigationTime}ms`,
+            text: `*Mitigation Update*\n\n*Attack ID:* ${attackId}\n*Status:* ${status}\n*Traffic Affected:* ${blockedTraffic} Gbps\n*Elapsed:* ${mitigationTime}ms`,
           },
         },
       ],
@@ -133,13 +91,10 @@ export class SlackIntegration {
     return this.sendMessage(message);
   }
 
-  /**
-   * Send alert to Slack
-   */
   async sendAlert(title: string, message: string, severity: string): Promise<SlackMessage> {
     const color = this.getSeverityColor(severity);
-
-    const payload = {
+    return this.sendMessage({
+      text: `${title}: ${message}`,
       attachments: [
         {
           color,
@@ -148,88 +103,108 @@ export class SlackIntegration {
           ts: Math.floor(Date.now() / 1000),
         },
       ],
-    };
-
-    return this.sendMessage(payload);
+    });
   }
 
-  /**
-   * Send generic message to Slack with retry logic
-   */
-  private async sendMessage(payload: any): Promise<SlackMessage> {
+  async sendMessage(payload: Record<string, any>): Promise<SlackMessage> {
+    // Prefer Bot Token API when configured so channel routing works dynamically.
+    if (this.config.botToken) {
+      try {
+        const res = await ErrorRecovery.retryWithBackoff(
+          async () => {
+            const response = await safeOutboundFetch(
+              "https://slack.com/api/chat.postMessage",
+              {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${this.config.botToken}`,
+                  "Content-Type": "application/json; charset=utf-8",
+                },
+                body: JSON.stringify({
+                  channel: payload.channel || this.config.channel || "#security-alerts",
+                  ...payload,
+                }),
+              },
+              { timeoutMs: 8000 }
+            );
+            if (!response.ok) {
+              throw new Error(`Slack API HTTP ${response.status}`);
+            }
+            const parsed = JSON.parse(response.text) as { ok?: boolean; ts?: string; error?: string };
+            if (!parsed.ok) {
+              throw new Error(parsed.error || "Slack API returned ok: false");
+            }
+            return parsed;
+          },
+          2,
+          150
+        );
+        return { ok: true, ts: res.ts };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "Slack API error" };
+      }
+    }
+
     if (!this.config.webhookUrl) {
-      return {
-        ok: false,
-        error: "Slack webhook URL not configured",
-      };
+      return { ok: false, error: "Slack integration not configured" };
     }
 
     try {
-      const result = await ErrorRecovery.retryWithBackoff(
+      const ok = await ErrorRecovery.retryWithBackoff(
         async () => {
-          const response = await fetch(this.config.webhookUrl!, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
+          const response = await safeOutboundFetch(
+            this.config.webhookUrl!,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
             },
-            body: JSON.stringify(payload),
-          });
-
+            { timeoutMs: 8000 }
+          );
           if (!response.ok) {
-            throw new Error(`Slack API error: ${response.statusText}`);
+            throw new Error(`Slack webhook HTTP ${response.status}: ${response.text}`);
           }
-
-          const text = await response.text();
-          return text === "ok";
+          return response.text.trim().toLowerCase() === "ok";
         },
-        3,
-        100
+        2,
+        150
       );
 
-      return {
-        ok: result,
-        ts: new Date().toISOString(),
-      };
+      return ok
+        ? { ok: true, ts: new Date().toISOString() }
+        : { ok: false, error: "Slack webhook did not return 'ok'" };
     } catch (error) {
-      console.error("Failed to send Slack message after retries:", error);
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : "Unknown error",
-      };
+      return { ok: false, error: error instanceof Error ? error.message : "Slack webhook error" };
     }
   }
 
   private getSeverityColor(severity: string): string {
     const colors: Record<string, string> = {
-      critical: "#FF0000",
-      high: "#FF6600",
-      medium: "#FFCC00",
-      low: "#00CC00",
+      critical: "#DC2626",
+      high: "#EA580C",
+      medium: "#D97706",
+      low: "#16A34A",
     };
-    return colors[severity] || "#0099FF";
+    return colors[severity] || "#2563EB";
   }
 
   private getSeverityEmoji(severity: string): string {
     const emojis: Record<string, string> = {
-      critical: "🚨",
-      high: "⚠️",
-      medium: "⚡",
-      low: "ℹ️",
+      critical: "[CRITICAL]",
+      high: "[HIGH]",
+      medium: "[MEDIUM]",
+      low: "[LOW]",
     };
-    return emojis[severity] || "📢";
+    return emojis[severity] || "[INFO]";
   }
 }
 
-/**
- * Create Slack integration instance
- */
 export function createSlackIntegration(): SlackIntegration | null {
-  const webhookUrl = process.env.SLACK_WEBHOOK_URL;
-  const botToken = process.env.SLACK_BOT_TOKEN;
-  const channel = process.env.SLACK_CHANNEL || "#security-alerts";
+  const webhookUrl = process.env.SLACK_WEBHOOK_URL?.trim();
+  const botToken = process.env.SLACK_BOT_TOKEN?.trim();
+  const channel = process.env.SLACK_CHANNEL?.trim() || "#security-alerts";
 
   if (!webhookUrl && !botToken) {
-    console.warn("Slack integration not configured (missing SLACK_WEBHOOK_URL or SLACK_BOT_TOKEN)");
     return null;
   }
 

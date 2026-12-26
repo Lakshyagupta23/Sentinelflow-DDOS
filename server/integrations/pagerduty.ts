@@ -174,6 +174,7 @@ export class PagerDutyIntegration {
   }): Promise<{ incidentId: string; success: boolean }> {
     const urgency = attackData.severity === "critical" || attackData.severity === "high" ? "high" : "low";
 
+    const appBaseUrl = process.env.APP_BASE_URL?.trim().replace(/\/+$/, "");
     return this.createIncident({
       title: `DDoS Attack: ${attackData.type} (${attackData.severity.toUpperCase()})`,
       service_id: this.serviceId,
@@ -184,7 +185,7 @@ export class PagerDutyIntegration {
       },
       client: {
         name: "SentinelFlow",
-        url: `https://sentinelflow.example.com/attacks/${attackData.attackId}`,
+        ...(appBaseUrl ? { url: `${appBaseUrl}/forensics` } : {}),
       },
     });
   }

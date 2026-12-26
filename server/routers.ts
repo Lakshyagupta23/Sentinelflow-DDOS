@@ -1,29 +1,52 @@
 import { COOKIE_NAME } from "@shared/const";
+import { TRPCError } from "@trpc/server";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
+import { createPermissionBasedProcedure, createRoleBasedProcedure } from "./rbac";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import * as db from "./db";
 import { createAuditLog } from "./db";
+import type { TrpcContext } from "./_core/context";
+
+const requireOperator = createRoleBasedProcedure(["admin", "security_analyst", "devops_sre"]);
+const requireMitigation = createPermissionBasedProcedure("manage_mitigation");
+const requireAlertsWrite = createPermissionBasedProcedure("create_alerts");
+
+async function assertOrgAccess(ctx: TrpcContext, organizationId: number) {
+  if (!ctx.user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "User not authenticated" });
+  }
+  if (ctx.user.role === "admin") return;
+  const ok = await db.userBelongsToOrganization(ctx.user.id, organizationId);
+  if (!ok) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "You do not have access to this organization.",
+    });
+  }
+}
+
+function makeLogId() {
+  return `log_${nanoid(12)}`;
+}
 
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    me: publicProcedure.query((opts) => opts.ctx.user),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
-      return {
-        success: true,
-      } as const;
+      return { success: true } as const;
     }),
   }),
 
   // ============ Attack Detection Router ============
   attacks: router({
     list: protectedProcedure
-      .input(z.object({ limit: z.number().default(10) }).optional())
+      .input(z.object({ limit: z.number().min(1).max(500).default(10) }).optional())
       .query(async ({ input }) => {
         return await db.getRecentAttacks(input?.limit ?? 10);
       }),
@@ -47,7 +70,8 @@ export const appRouter = router({
         peakTraffic: z.number().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const attackId = nanoid();
+        requireOperator(ctx);
+        const attackId = `atk_${nanoid(10)}`;
         const result = await db.createAttack({
           attackId,
           type: input.type,
@@ -55,13 +79,12 @@ export const appRouter = router({
           status: "ongoing",
           sourceIp: input.sourceIp,
           destinationUrl: input.destinationUrl,
-          peakTraffic: input.peakTraffic ? (input.peakTraffic.toString() as any) : undefined,
+          peakTraffic: input.peakTraffic !== undefined ? (input.peakTraffic.toString() as any) : undefined,
           startTime: new Date(),
         });
 
-        // Log the action
         await createAuditLog({
-          logId: `log_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          logId: makeLogId(),
           userId: ctx.user?.id,
           action: "attack_detected",
           resourceType: "attack",
@@ -70,7 +93,20 @@ export const appRouter = router({
           ipAddress: ctx.req.headers["x-forwarded-for"] as string,
         });
 
-        return result;
+        // Dispatch real configured integrations honestly (never throws on unconfigured)
+        const { integrationManager } = await import("./integrations/manager");
+        const integrations = await integrationManager.notifyAttack({
+          attackId,
+          type: input.type,
+          severity: input.severity,
+          sourceIp: input.sourceIp ?? "unknown",
+          targetIp: input.destinationUrl ?? "unknown",
+          packetRate: 0,
+          trafficVolume: input.peakTraffic ?? 0,
+          startTime: new Date().toISOString(),
+        });
+
+        return { attackId, result, integrations };
       }),
 
     updateStatus: protectedProcedure
@@ -79,10 +115,11 @@ export const appRouter = router({
         status: z.enum(["ongoing", "mitigated", "resolved"]),
       }))
       .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
         const result = await db.updateAttackStatus(input.attackId, input.status);
 
         await createAuditLog({
-          logId: `log_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          logId: makeLogId(),
           userId: ctx.user?.id,
           action: "attack_status_updated",
           resourceType: "attack",
@@ -95,53 +132,58 @@ export const appRouter = router({
       }),
 
     statistics: protectedProcedure
-      .input(z.object({ days: z.number().default(30) }))
+      .input(z.object({ days: z.number().min(1).max(365).default(30) }))
       .query(async ({ input }) => {
         return await db.getAttackStatistics(input.days);
+      }),
+  }),
+
+  // ============ Real SQL Analytics Router ============
+  analytics: router({
+    summary: protectedProcedure
+      .input(z.object({ days: z.number().min(1).max(365).default(30) }).optional())
+      .query(async ({ input }) => {
+        return await db.getAnalyticsSummary(input?.days ?? 30);
       }),
   }),
 
   // ============ Traffic Metrics Router ============
   traffic: router({
     recent: protectedProcedure
-      .input(z.object({ limit: z.number().default(60) }).optional())
+      .input(z.object({ limit: z.number().min(1).max(500).default(60) }).optional())
       .query(async ({ input }) => {
         return await db.getRecentTrafficMetrics(input?.limit ?? 60);
       }),
 
     range: protectedProcedure
-      .input(z.object({
-        startTime: z.date(),
-        endTime: z.date(),
-      }))
+      .input(z.object({ startTime: z.date(), endTime: z.date() }))
       .query(async ({ input }) => {
         return await db.getTrafficMetricsInRange(input.startTime, input.endTime);
       }),
 
     record: protectedProcedure
       .input(z.object({
-        trafficVolume: z.number(),
-        requestRate: z.number(),
+        trafficVolume: z.number().min(0).max(1_000_000),
+        requestRate: z.number().min(0).max(100_000_000),
         protocolBreakdown: z.record(z.string(), z.number()),
-        sourceCountry: z.string().optional(),
+        sourceCountry: z.string().max(2).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const result = await db.createTrafficMetric({
+        requireOperator(ctx);
+        return await db.createTrafficMetric({
           timestamp: new Date(),
           trafficVolume: input.trafficVolume.toString() as any,
           requestRate: input.requestRate.toString() as any,
           protocolBreakdown: input.protocolBreakdown as any,
           sourceCountry: input.sourceCountry,
         });
-
-        return result;
       }),
   }),
 
   // ============ Alerts Router ============
   alerts: router({
     list: protectedProcedure
-      .input(z.object({ limit: z.number().default(20) }).optional())
+      .input(z.object({ limit: z.number().min(1).max(500).default(20) }).optional())
       .query(async ({ input }) => {
         return await db.getRecentAlerts(input?.limit ?? 20);
       }),
@@ -158,8 +200,9 @@ export const appRouter = router({
         attackId: z.number().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const alertId = nanoid();
-        const result = await db.createAlert({
+        requireAlertsWrite(ctx);
+        const alertId = `alrt_${nanoid(10)}`;
+        return await db.createAlert({
           alertId,
           type: input.type,
           severity: input.severity,
@@ -167,13 +210,12 @@ export const appRouter = router({
           attackId: input.attackId,
           isRead: false,
         });
-
-        return result;
       }),
 
     markAsRead: protectedProcedure
       .input(z.object({ alertId: z.number() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
         return await db.markAlertAsRead(input.alertId);
       }),
   }),
@@ -187,12 +229,13 @@ export const appRouter = router({
     createRule: protectedProcedure
       .input(z.object({
         type: z.enum(["ip_block", "rate_limit", "captcha_challenge", "geo_block"]),
-        target: z.string(),
+        target: z.string().min(1).max(255),
         threshold: z.number().optional(),
         duration: z.number().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const ruleId = nanoid();
+        requireMitigation(ctx);
+        const ruleId = `rule_${nanoid(10)}`;
         const result = await db.createMitigationRule({
           ruleId,
           type: input.type,
@@ -204,7 +247,7 @@ export const appRouter = router({
         });
 
         await createAuditLog({
-          logId: `log_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          logId: makeLogId(),
           userId: ctx.user?.id,
           action: "mitigation_rule_created",
           resourceType: "mitigation_rule",
@@ -217,15 +260,13 @@ export const appRouter = router({
       }),
 
     toggleRule: protectedProcedure
-      .input(z.object({
-        ruleId: z.string(),
-        isActive: z.boolean(),
-      }))
+      .input(z.object({ ruleId: z.string(), isActive: z.boolean() }))
       .mutation(async ({ input, ctx }) => {
+        requireMitigation(ctx);
         const result = await db.toggleMitigationRule(input.ruleId, input.isActive);
 
         await createAuditLog({
-          logId: `log_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+          logId: makeLogId(),
           userId: ctx.user?.id,
           action: "mitigation_rule_toggled",
           resourceType: "mitigation_rule",
@@ -252,17 +293,114 @@ export const appRouter = router({
         notificationChannels: z.array(z.string()),
       }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
-
-        const result = await db.createAlertConfig({
+        if (!ctx.user?.id) throw new TRPCError({ code: "UNAUTHORIZED" });
+        return await db.createAlertConfig({
           userId: ctx.user.id,
           eventType: input.eventType,
           threshold: input.threshold.toString() as any,
           notificationChannels: input.notificationChannels as any,
           isEnabled: true,
         });
+      }),
+  }),
 
-        return result;
+  // ============ Admin User Management Router ============
+  users: router({
+    list: adminProcedure.query(async () => {
+      return await db.listUsersSafe();
+    }),
+
+    updateRole: adminProcedure
+      .input(z.object({
+        userId: z.number().int().positive(),
+        role: z.enum(["user", "admin", "security_analyst", "devops_sre", "it_manager"]),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        const res = await db.updateUserRole(input.userId, input.role);
+        await createAuditLog({
+          logId: makeLogId(),
+          userId: ctx.user.id,
+          action: "user_role_updated",
+          resourceType: "user",
+          resourceId: String(input.userId),
+          details: { role: input.role },
+        });
+        return res;
+      }),
+
+    delete: adminProcedure
+      .input(z.object({ userId: z.number().int().positive() }))
+      .mutation(async ({ input, ctx }) => {
+        if (input.userId === ctx.user.id) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot delete your own active admin account." });
+        }
+        const res = await db.deleteUserById(input.userId);
+        await createAuditLog({
+          logId: makeLogId(),
+          userId: ctx.user.id,
+          action: "user_deleted",
+          resourceType: "user",
+          resourceId: String(input.userId),
+        });
+        return res;
+      }),
+  }),
+
+  // ============ Admin System Settings Router ============
+  settings: router({
+    get: adminProcedure.query(async () => {
+      return await db.getSystemSettingsMap();
+    }),
+
+    update: adminProcedure
+      .input(z.object({
+        platformName: z.string().min(1).max(80),
+        maintenanceMode: z.boolean(),
+        enableAutoBackup: z.boolean(),
+        backupFrequency: z.enum(["hourly", "daily", "weekly", "monthly"]),
+        enableEmailAlerts: z.boolean(),
+        enableSlackAlerts: z.boolean(),
+        enableWebhookAlerts: z.boolean(),
+        alertRetentionDays: z.number().int().min(1).max(3650),
+        sessionTimeoutMinutes: z.number().int().min(5).max(10080),
+        enableMFA: z.boolean(),
+        passwordMinLength: z.number().int().min(8).max(64),
+        enforcePasswordHistory: z.boolean(),
+        maxConnections: z.number().int().min(1).max(1000),
+        queryTimeoutSeconds: z.number().int().min(1).max(300),
+        enableQueryLogging: z.boolean(),
+        rateLimit: z.number().int().min(10).max(1_000_000),
+        rateLimitWindow: z.enum(["minute", "hour", "day"]),
+        enableApiLogging: z.boolean(),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        const saved = await db.upsertSystemSettings(input, ctx.user.id);
+        await createAuditLog({
+          logId: makeLogId(),
+          userId: ctx.user.id,
+          action: "system_settings_updated",
+          resourceType: "settings",
+          resourceId: "platform_config",
+          details: { platformName: input.platformName, maintenanceMode: input.maintenanceMode },
+        });
+        return saved;
+      }),
+  }),
+
+  // ============ Admin External Integrations Status & Live Test Router ============
+  integrations: router({
+    status: adminProcedure.query(async () => {
+      const { getIntegrationStatuses } = await import("./integrations/manager");
+      return getIntegrationStatuses();
+    }),
+
+    test: adminProcedure
+      .input(z.object({
+        provider: z.enum(["jira", "servicenow", "slack", "pagerduty", "splunk"]),
+      }))
+      .mutation(async ({ input }) => {
+        const { integrationManager } = await import("./integrations/manager");
+        return await integrationManager.testProvider(input.provider);
       }),
   }),
 
@@ -282,19 +420,16 @@ export const appRouter = router({
       .query(async ({ input }) => {
         return await db.getTopAttackVectors("source_ip", input?.limit ?? 10);
       }),
-
     topUrls: protectedProcedure
       .input(z.object({ limit: z.number().default(10) }).optional())
       .query(async ({ input }) => {
         return await db.getTopAttackVectors("destination_url", input?.limit ?? 10);
       }),
-
     topUserAgents: protectedProcedure
       .input(z.object({ limit: z.number().default(10) }).optional())
       .query(async ({ input }) => {
         return await db.getTopAttackVectors("user_agent", input?.limit ?? 10);
       }),
-
     topCountries: protectedProcedure
       .input(z.object({ limit: z.number().default(10) }).optional())
       .query(async ({ input }) => {
@@ -310,14 +445,12 @@ export const appRouter = router({
         const advFeatures = await import("./advanced-features");
         return await advFeatures.getRecentAttacks(input?.limit ?? 10);
       }),
-
     recentMetrics: protectedProcedure
       .input(z.object({ limit: z.number().default(50) }).optional())
       .query(async ({ input }) => {
         const advFeatures = await import("./advanced-features");
         return await advFeatures.getRecentTrafficMetrics(input?.limit ?? 50);
       }),
-
     recentAlerts: protectedProcedure
       .input(z.object({ limit: z.number().default(20) }).optional())
       .query(async ({ input }) => {
@@ -330,22 +463,25 @@ export const appRouter = router({
   playbooks: router({
     list: protectedProcedure
       .input(z.object({ organizationId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
+        await assertOrgAccess(ctx, input.organizationId);
         const advFeatures = await import("./advanced-features");
         return await advFeatures.getPlaybooksByOrganization(input.organizationId);
       }),
 
     getById: protectedProcedure
       .input(z.object({ playbookId: z.string() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
         const advFeatures = await import("./advanced-features");
-        return await advFeatures.getPlaybookById(input.playbookId);
+        const pb = await advFeatures.getPlaybookById(input.playbookId);
+        if (pb) await assertOrgAccess(ctx, pb.organizationId);
+        return pb;
       }),
 
     create: protectedProcedure
       .input(z.object({
         organizationId: z.number(),
-        name: z.string(),
+        name: z.string().min(1),
         description: z.string().optional(),
         attackType: z.enum(["volumetric", "protocol", "application_layer", "custom"]),
         steps: z.array(z.object({
@@ -355,7 +491,8 @@ export const appRouter = router({
         })),
       }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        requireOperator(ctx);
+        await assertOrgAccess(ctx, input.organizationId);
         const advFeatures = await import("./advanced-features");
         return await advFeatures.createPlaybook({
           ...input,
@@ -364,12 +501,9 @@ export const appRouter = router({
       }),
 
     execute: protectedProcedure
-      .input(z.object({
-        playbookId: z.number(),
-        attackId: z.number().optional(),
-      }))
+      .input(z.object({ playbookId: z.number(), attackId: z.number().optional() }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        requireOperator(ctx);
         const advFeatures = await import("./advanced-features");
         return await advFeatures.executePlaybook({
           playbookId: input.playbookId,
@@ -390,13 +524,12 @@ export const appRouter = router({
   organizations: router({
     create: protectedProcedure
       .input(z.object({
-        name: z.string(),
+        name: z.string().min(1),
         description: z.string().optional(),
         logo: z.string().optional(),
         website: z.string().optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
         const advFeatures = await import("./advanced-features");
         return await advFeatures.createOrganization({
           ...input,
@@ -406,17 +539,17 @@ export const appRouter = router({
 
     getById: protectedProcedure
       .input(z.object({ orgId: z.string() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
         const advFeatures = await import("./advanced-features");
-        return await advFeatures.getOrganizationById(input.orgId);
+        const org = await advFeatures.getOrganizationById(input.orgId);
+        if (org) await assertOrgAccess(ctx, org.id);
+        return org;
       }),
 
-    myOrganizations: protectedProcedure
-      .query(async ({ ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
-        const advFeatures = await import("./advanced-features");
-        return await advFeatures.getUserOrganizations(ctx.user.id);
-      }),
+    myOrganizations: protectedProcedure.query(async ({ ctx }) => {
+      const advFeatures = await import("./advanced-features");
+      return await advFeatures.getUserOrganizations(ctx.user.id);
+    }),
 
     addMember: adminProcedure
       .input(z.object({
@@ -434,7 +567,8 @@ export const appRouter = router({
   alertRules: router({
     list: protectedProcedure
       .input(z.object({ organizationId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
+        await assertOrgAccess(ctx, input.organizationId);
         const advServices = await import("./advanced-services");
         return await advServices.getAlertRulesByOrganization(input.organizationId);
       }),
@@ -442,7 +576,7 @@ export const appRouter = router({
     create: protectedProcedure
       .input(z.object({
         organizationId: z.number(),
-        name: z.string(),
+        name: z.string().min(1),
         description: z.string().optional(),
         conditions: z.array(z.object({
           field: z.string(),
@@ -457,7 +591,8 @@ export const appRouter = router({
         })),
       }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        requireAlertsWrite(ctx);
+        await assertOrgAccess(ctx, input.organizationId);
         const advServices = await import("./advanced-services");
         return await advServices.createAlertRule({
           ...input,
@@ -467,7 +602,8 @@ export const appRouter = router({
 
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        requireAlertsWrite(ctx);
         const advServices = await import("./advanced-services");
         return await advServices.deleteAlertRule(input.id.toString());
       }),
@@ -491,7 +627,8 @@ export const appRouter = router({
 
     enrich: protectedProcedure
       .input(z.object({ sourceIp: z.string() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
         const advServices = await import("./advanced-services");
         return await advServices.enrichThreatIntelligence(input.sourceIp);
       }),
@@ -504,7 +641,6 @@ export const appRouter = router({
       .query(async ({ input }) => {
         const webhooksDb = await import("./webhooks-db");
         const list = await webhooksDb.listWebhooks(input.organizationId);
-        // Never leak webhook signing secrets to browser responses.
         return list.map(({ secret: _secret, ...safe }) => ({
           ...safe,
           secretConfigured: Boolean(_secret),
@@ -552,19 +688,19 @@ export const appRouter = router({
   teams: router({
     list: protectedProcedure
       .input(z.object({ organizationId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
+        await assertOrgAccess(ctx, input.organizationId);
         const teamsDb = await import("./teams-db");
         return await teamsDb.listTeams(input.organizationId);
       }),
 
-    create: protectedProcedure
+    create: adminProcedure
       .input(z.object({
         organizationId: z.number(),
-        name: z.string(),
+        name: z.string().min(1),
         permissions: z.array(z.string()).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
         const teamsDb = await import("./teams-db");
         return await teamsDb.createTeam(
           input.organizationId,
@@ -574,7 +710,7 @@ export const appRouter = router({
         );
       }),
 
-    addMember: protectedProcedure
+    addMember: adminProcedure
       .input(z.object({
         teamId: z.string(),
         userId: z.number(),
@@ -585,19 +721,15 @@ export const appRouter = router({
         return await teamsDb.addTeamMember(input.teamId, input.userId, input.role);
       }),
 
-    removeMember: protectedProcedure
-      .input(z.object({
-        teamId: z.string(),
-        userId: z.number(),
-      }))
+    removeMember: adminProcedure
+      .input(z.object({ teamId: z.string(), userId: z.number() }))
       .mutation(async ({ input }) => {
         const teamsDb = await import("./teams-db");
         return await teamsDb.removeTeamMember(input.teamId, input.userId);
       }),
   }),
 
-  // ============ Playbook Automation Router (Extended) ============
-  // Extending existing playbooks router with automation features
+  // ============ Playbook Automation Router ============
   playbooksAutomation: router({
     execute: protectedProcedure
       .input(z.object({
@@ -605,12 +737,14 @@ export const appRouter = router({
         triggeredBy: z.string(),
         eventData: z.record(z.string(), z.any()),
       }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
         const playbookDb = await import("./playbook-engine-db");
         return await playbookDb.executePlaybook(
           input.playbookId,
           input.triggeredBy,
-          input.eventData
+          input.eventData,
+          ctx.user.id
         );
       }),
 
@@ -618,44 +752,47 @@ export const appRouter = router({
       .input(z.object({ executionId: z.string() }))
       .query(async ({ input }) => {
         const playbookDb = await import("./playbook-engine-db");
-        return playbookDb.getExecution(input.executionId);
+        return await playbookDb.getExecution(input.executionId);
+      }),
+
+    history: protectedProcedure
+      .input(z.object({ playbookId: z.number(), limit: z.number().min(1).max(100).default(20) }))
+      .query(async ({ input }) => {
+        const playbookDb = await import("./playbook-engine-db");
+        return await playbookDb.listExecutions(input.playbookId, input.limit);
       }),
   }),
 
-  // ============ Notifications Router ============
+  // ============ Notifications Router (WebSocket /api/ws for live stream) ============
   notifications: router({
-    subscribe: publicProcedure.query(async ({ ctx }) => {
-      // This is a placeholder for SSE subscription
-      // In production, use Express middleware to handle SSE
-      return { subscribed: true, message: "Use /api/notifications/sse for SSE stream" };
-    }),
-
     list: protectedProcedure
       .input(z.object({ organizationId: z.number(), limit: z.number().default(50) }).optional())
       .query(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        const orgId = input?.organizationId ?? ctx.user.organizationId ?? 1;
+        await assertOrgAccess(ctx, orgId);
         const advServices = await import("./advanced-services");
-        return await advServices.getUserNotifications(
-          ctx.user.id,
-          input?.organizationId ?? 1,
-          input?.limit ?? 50
-        );
+        return await advServices.getUserNotifications(ctx.user.id, orgId, input?.limit ?? 50);
       }),
 
     unread: protectedProcedure
       .input(z.object({ organizationId: z.number() }).optional())
       .query(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        const orgId = input?.organizationId ?? ctx.user.organizationId ?? 1;
+        await assertOrgAccess(ctx, orgId);
         const advServices = await import("./advanced-services");
-        return await advServices.getUnreadNotifications(
-          ctx.user.id,
-          input?.organizationId ?? 1
-        );
+        return await advServices.getUnreadNotifications(ctx.user.id, orgId);
       }),
 
     markAsRead: protectedProcedure
       .input(z.object({ notificationId: z.string() }))
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
+        const owner = await db.getNotificationOwner(input.notificationId);
+        if (!owner) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Notification not found" });
+        }
+        if (owner.userId !== ctx.user.id && ctx.user.role !== "admin") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Not permitted to modify this notification" });
+        }
         const advServices = await import("./advanced-services");
         return await advServices.markNotificationAsRead(input.notificationId);
       }),
@@ -663,7 +800,7 @@ export const appRouter = router({
     markAllAsRead: protectedProcedure
       .input(z.object({ organizationId: z.number() }))
       .mutation(async ({ input, ctx }) => {
-        if (!ctx.user?.id) throw new Error("User not authenticated");
+        await assertOrgAccess(ctx, input.organizationId);
         const advServices = await import("./advanced-services");
         return await advServices.markAllNotificationsAsRead(ctx.user.id, input.organizationId);
       }),
@@ -671,5 +808,3 @@ export const appRouter = router({
 });
 
 export type AppRouter = typeof appRouter;
-
-

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { notifyOwner } from "./notification";
+import { getPublicPlatformStatus } from "../db";
 import { adminProcedure, publicProcedure, router } from "./trpc";
 
 export const systemRouter = router({
@@ -12,6 +13,10 @@ export const systemRouter = router({
     .query(() => ({
       ok: true,
     })),
+
+  publicStatus: publicProcedure.query(async () => {
+    return await getPublicPlatformStatus();
+  }),
 
   notifyOwner: adminProcedure
     .input(

@@ -350,29 +350,34 @@ export async function markAllNotificationsAsRead(userId: number, organizationId:
 // ============ Threat Intelligence API Integration ============
 
 export async function enrichThreatIntelligence(sourceIp: string) {
-  // This would integrate with external APIs like AlienVault OTX, Shodan, etc.
-  // For now, returning a placeholder structure
-  const existingThreat = await getThreatIntelligenceByIp(sourceIp);
+  const { enrichThreatIntelligence: enrichFromFeeds } = await import("./external-threat-intel");
+  const live = await enrichFromFeeds(sourceIp);
+  const existing = await getThreatIntelligenceByIp(sourceIp);
 
-  if (existingThreat) {
-    return existingThreat;
+  // Return honest "unconfigured" state without fabricating fake "clean" rows when no feed API keys exist.
+  if (live.sources.length === 1 && live.sources[0] === "unconfigured") {
+    return (
+      existing || {
+        threatId: null,
+        sourceIp,
+        reputation: "clean" as const,
+        threatLevel: "low" as const,
+        source: "unconfigured",
+        configured: false,
+        message: "Configure ALIENVAULT_OTX_API_KEY, SHODAN_API_KEY, or ABUSEIPDB_API_KEY for live threat enrichment.",
+        lastSeen: new Date(),
+      }
+    );
   }
 
-  // In production, call external APIs here
-  // const otxData = await fetchFromOTX(sourceIp);
-  // const shodanData = await fetchFromShodan(sourceIp);
-
-  // For demo, create a basic entry
-  const threatData = await createThreatIntelligence({
-    sourceIp,
-    reputation: "clean",
-    threatLevel: "low",
-    source: "internal",
-    metadata: {
-      lastChecked: new Date().toISOString(),
-      source: "internal_scan",
-    },
+  return await createThreatIntelligence({
+    sourceIp: live.ip,
+    reputation: live.reputation,
+    threatLevel: live.threatLevel,
+    threatType: live.threatType ?? undefined,
+    threatActor: live.threatActor ?? undefined,
+    knownBotnets: live.knownBotnets,
+    source: live.sources.join(", "),
+    metadata: { sources: live.sources, lastChecked: live.lastSeen },
   });
-
-  return threatData;
 }

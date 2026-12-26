@@ -73,3 +73,47 @@ export async function assertSafeWebhookUrl(rawUrl: string): Promise<URL> {
 
   return parsed;
 }
+
+/**
+ * SSRF-safe outbound HTTPS fetch with manual redirect re-validation, timeout, and 4 KB response cap.
+ */
+export async function safeOutboundFetch(
+  rawUrl: string,
+  init: RequestInit,
+  options: { timeoutMs?: number; maxRedirects?: number; maxResponseBytes?: number } = {}
+): Promise<{ status: number; ok: boolean; text: string }> {
+  const timeoutMs = options.timeoutMs ?? 8000;
+  const maxRedirects = options.maxRedirects ?? 2;
+  const maxResponseBytes = options.maxResponseBytes ?? 4096;
+
+  let currentUrl = (await assertSafeWebhookUrl(rawUrl)).toString();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const res = await fetch(currentUrl, {
+      ...init,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc) {
+        return { status: res.status, ok: false, text: "Redirect without Location header" };
+      }
+      if (hop === maxRedirects) {
+        return { status: res.status, ok: false, text: "Too many redirects" };
+      }
+      const nextUrl = new URL(loc, currentUrl).toString();
+      currentUrl = (await assertSafeWebhookUrl(nextUrl)).toString();
+      continue;
+    }
+
+    const rawText = await res.text();
+    return {
+      status: res.status,
+      ok: res.ok,
+      text: rawText.slice(0, maxResponseBytes),
+    };
+  }
+
+  throw new Error("Outbound request exceeded redirect limit");
+}

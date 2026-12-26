@@ -1,7 +1,7 @@
 import { eq, desc, and, gte, lte, sql } from "drizzle-orm";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
-import { InsertUser, users, attacks, trafficMetrics, alerts, mitigationRules, alertConfigs, auditLogsExtended, topAttackVectors } from "../drizzle/schema";
+import { InsertUser, users, attacks, trafficMetrics, alerts, mitigationRules, alertConfigs, auditLogsExtended, topAttackVectors, systemSettings, organizationMembers, notifications } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: (MySql2Database<Record<string, unknown>> & { $client: mysql.Pool }) | null = null;
@@ -356,4 +356,254 @@ export async function getAttackStatistics(days: number = 30) {
     .groupBy(attacks.type, attacks.severity);
   
   return results;
+}
+
+// ============ User Management Queries (Admin) ============
+
+export async function listUsersSafe() {
+  const db = await getDb();
+  if (!db) return [];
+
+  return await db
+    .select({
+      id: users.id,
+      openId: users.openId,
+      organizationId: users.organizationId,
+      name: users.name,
+      email: users.email,
+      loginMethod: users.loginMethod,
+      role: users.role,
+      createdAt: users.createdAt,
+      lastSignedIn: users.lastSignedIn,
+    })
+    .from(users)
+    .orderBy(desc(users.createdAt));
+}
+
+export async function updateUserRole(
+  userId: number,
+  role: "user" | "admin" | "security_analyst" | "devops_sre" | "it_manager"
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db
+    .update(users)
+    .set({ role, updatedAt: new Date() })
+    .where(eq(users.id, userId));
+  return { userId, role };
+}
+
+export async function deleteUserById(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.delete(users).where(eq(users.id, userId));
+  return { success: true };
+}
+
+export async function userBelongsToOrganization(userId: number, organizationId: number): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db
+    .select({ id: organizationMembers.id })
+    .from(organizationMembers)
+    .where(and(eq(organizationMembers.userId, userId), eq(organizationMembers.organizationId, organizationId)))
+    .limit(1);
+  if (rows.length > 0) return true;
+  const userRows = await db
+    .select({ organizationId: users.organizationId })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return userRows[0]?.organizationId === organizationId;
+}
+
+export async function getNotificationOwner(notificationId: string): Promise<{ userId: number } | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({ userId: notifications.userId })
+    .from(notifications)
+    .where(eq(notifications.notificationId, notificationId))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+// ============ System Settings Queries ============
+
+const DEFAULT_SYSTEM_SETTINGS = {
+  platformName: "SentinelFlow",
+  maintenanceMode: false,
+  enableAutoBackup: false,
+  backupFrequency: "daily",
+  enableEmailAlerts: false,
+  enableSlackAlerts: false,
+  enableWebhookAlerts: true,
+  alertRetentionDays: 90,
+  sessionTimeoutMinutes: 1440,
+  enableMFA: false,
+  passwordMinLength: 8,
+  enforcePasswordHistory: false,
+  maxConnections: 10,
+  queryTimeoutSeconds: 30,
+  enableQueryLogging: false,
+  rateLimit: 1000,
+  rateLimitWindow: "hour",
+  enableApiLogging: true,
+};
+
+export async function getSystemSettingsMap() {
+  const db = await getDb();
+  if (!db) return { ...DEFAULT_SYSTEM_SETTINGS };
+  try {
+    const rows = await db.select().from(systemSettings);
+    const merged: Record<string, any> = { ...DEFAULT_SYSTEM_SETTINGS };
+    for (const r of rows) {
+      if (r.value && typeof r.value === "object") {
+        Object.assign(merged, r.value);
+      }
+    }
+    return merged;
+  } catch {
+    // Graceful fallback before migration 0005 is applied.
+    return { ...DEFAULT_SYSTEM_SETTINGS };
+  }
+}
+
+export async function upsertSystemSettings(values: Record<string, any>, updatedBy: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const next = { ...DEFAULT_SYSTEM_SETTINGS, ...values };
+  await db
+    .insert(systemSettings)
+    .values({ key: "platform_config", value: next, updatedBy })
+    .onDuplicateKeyUpdate({ set: { value: next, updatedBy, updatedAt: new Date() } });
+  return next;
+}
+
+// ============ Real SQL Analytics Summary ============
+
+export async function getAnalyticsSummary(days: number = 30) {
+  const db = await getDb();
+  if (!db) {
+    return {
+      totalAttacks: 0,
+      mitigatedAttacks: 0,
+      ongoingAttacks: 0,
+      mitigationRate: 0,
+      activeRules: 0,
+      avgDurationSec: 0,
+      peakTrafficGbps: 0,
+      timeSeries: [] as Array<{ date: string; attacks: number; mitigated: number; resolved: number }>,
+      byType: [] as Array<{ name: string; count: number; value: number }>,
+      byRuleType: [] as Array<{ name: string; count: number }>,
+    };
+  }
+
+  const startDate = new Date();
+  startDate.setDate(startDate.getDate() - days);
+
+  const [attackRows, ruleRows] = await Promise.all([
+    db.select().from(attacks).where(gte(attacks.startTime, startDate)),
+    db.select().from(mitigationRules).where(eq(mitigationRules.isActive, true)),
+  ]);
+
+  const totalAttacks = attackRows.length;
+  const mitigatedAttacks = attackRows.filter((a) => a.status === "mitigated" || a.status === "resolved").length;
+  const ongoingAttacks = attackRows.filter((a) => a.status === "ongoing").length;
+  const mitigationRate = totalAttacks > 0 ? Number(((mitigatedAttacks / totalAttacks) * 100).toFixed(2)) : 0;
+
+  const durations = attackRows.map((a) => a.duration ?? 0).filter((d) => d > 0);
+  const avgDurationSec = durations.length > 0 ? Math.round(durations.reduce((s, d) => s + d, 0) / durations.length) : 0;
+  const peakTrafficGbps = attackRows.reduce((max, a) => Math.max(max, Number(a.peakTraffic ?? 0)), 0);
+
+  const dayMap = new Map<string, { date: string; attacks: number; mitigated: number; resolved: number }>();
+  for (const a of attackRows) {
+    const d = new Date(a.startTime).toISOString().slice(0, 10);
+    const entry = dayMap.get(d) || { date: d, attacks: 0, mitigated: 0, resolved: 0 };
+    entry.attacks += 1;
+    if (a.status === "mitigated") entry.mitigated += 1;
+    if (a.status === "resolved") entry.resolved += 1;
+    dayMap.set(d, entry);
+  }
+  const timeSeries = Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  const typeCounts = new Map<string, number>();
+  for (const a of attackRows) {
+    typeCounts.set(a.type, (typeCounts.get(a.type) || 0) + 1);
+  }
+  const byType = Array.from(typeCounts.entries()).map(([name, count]) => ({
+    name,
+    count,
+    value: totalAttacks > 0 ? Number(((count / totalAttacks) * 100).toFixed(1)) : 0,
+  }));
+
+  const ruleCounts = new Map<string, number>();
+  for (const r of ruleRows) {
+    ruleCounts.set(r.type, (ruleCounts.get(r.type) || 0) + 1);
+  }
+  const byRuleType = Array.from(ruleCounts.entries()).map(([name, count]) => ({ name, count }));
+
+  return {
+    totalAttacks,
+    mitigatedAttacks,
+    ongoingAttacks,
+    mitigationRate,
+    activeRules: ruleRows.length,
+    avgDurationSec,
+    peakTrafficGbps: Number(peakTrafficGbps.toFixed(2)),
+    timeSeries,
+    byType,
+    byRuleType,
+  };
+}
+
+export async function getPublicPlatformStatus() {
+  const db = await getDb();
+  let dbConnected = false;
+  let attackCount = 0;
+  let activeRuleCount = 0;
+  let metricCount = 0;
+  if (db) {
+    try {
+      const [[a], [r], [m]] = await Promise.all([
+        db.select({ c: sql<number>`COUNT(*)` }).from(attacks),
+        db.select({ c: sql<number>`COUNT(*)` }).from(mitigationRules).where(eq(mitigationRules.isActive, true)),
+        db.select({ c: sql<number>`COUNT(*)` }).from(trafficMetrics),
+      ]);
+      dbConnected = true;
+      attackCount = Number(a?.c ?? 0);
+      activeRuleCount = Number(r?.c ?? 0);
+      metricCount = Number(m?.c ?? 0);
+    } catch {
+      dbConnected = false;
+    }
+  }
+
+  let mlStatus: "healthy" | "degraded" | "offline" = "offline";
+  let mlModelLoaded = false;
+  try {
+    const res = await fetch(`${ENV.mlServiceUrl.replace(/\/$/, "")}/health`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.ok) {
+      const body = (await res.json()) as { status?: string; model_loaded?: boolean };
+      mlModelLoaded = Boolean(body.model_loaded);
+      mlStatus = body.status === "healthy" && mlModelLoaded ? "healthy" : "degraded";
+    }
+  } catch {
+    mlStatus = "offline";
+  }
+
+  return {
+    dbConnected,
+    mlStatus,
+    mlModelLoaded,
+    simulatorEnabled: process.env.ENABLE_TRAFFIC_SIMULATOR === "true",
+    attackCount,
+    activeRuleCount,
+    metricCount,
+  };
 }

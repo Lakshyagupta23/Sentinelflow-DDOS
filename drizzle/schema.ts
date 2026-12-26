@@ -373,3 +373,15 @@ export const playbookAutomations = mysqlTable("playbook_automations", {
 
 export type PlaybookAutomation = typeof playbookAutomations.$inferSelect;
 export type InsertPlaybookAutomation = typeof playbookAutomations.$inferInsert;
+
+// ============ System Settings Table ============
+export const systemSettings = mysqlTable("system_settings", {
+  id: int("id").autoincrement().primaryKey(),
+  key: varchar("key", { length: 128 }).notNull().unique(),
+  value: json("value").$type<Record<string, any>>().notNull(),
+  updatedBy: int("updatedBy"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export type SystemSetting = typeof systemSettings.$inferSelect;
+export type InsertSystemSetting = typeof systemSettings.$inferInsert;
