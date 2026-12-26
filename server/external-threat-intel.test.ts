@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { cache } from "./cache";
 import {
   enrichThreatIntelligence,
+  getMaliciousIpsFromFeeds,
   queryAbuseIPDB,
+  queryAlienVaultOTX,
   verifyThreatIntelProvider,
 } from "./external-threat-intel";
 
@@ -227,6 +229,100 @@ describe("External Threat Intelligence", () => {
       expect(res.ok).toBe(false);
       expect(res.detail).toContain("[REDACTED]");
       expect(res.detail).not.toContain("super-secret-shodan-key");
+    });
+  });
+
+  describe("AlienVault OTX v1 client", () => {
+    const originalKey = process.env.ALIENVAULT_OTX_API_KEY;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      if (originalKey === undefined) delete process.env.ALIENVAULT_OTX_API_KEY;
+      else process.env.ALIENVAULT_OTX_API_KEY = originalKey;
+    });
+
+    it("parses pulse_info count, tags, adversary, and malware_families accurately", async () => {
+      process.env.ALIENVAULT_OTX_API_KEY = "test-otx-key";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            indicator: "198.51.100.77",
+            type: "IPv4",
+            pulse_info: {
+              count: 6,
+              pulses: [
+                {
+                  tags: ["ddos", "botnet"],
+                  adversary: "APT-Test",
+                  malware_families: [{ display_name: "Mirai" }, "Gafgyt"],
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        )
+      );
+
+      const res = await queryAlienVaultOTX("198.51.100.77");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0][1]?.headers).toEqual({ "X-OTX-API-KEY": "test-otx-key" });
+      expect(res).toMatchObject({
+        ip: "198.51.100.77",
+        reputation: "malicious",
+        threatLevel: "high",
+        threatType: "ddos, botnet",
+        threatActor: "APT-Test",
+        knownBotnets: ["Mirai", "Gafgyt"],
+        sources: ["AlienVault OTX"],
+      });
+    });
+
+    it("treats zero pulses as clean/low instead of suspicious", async () => {
+      process.env.ALIENVAULT_OTX_API_KEY = "test-otx-key";
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response(JSON.stringify({ indicator: "8.8.8.8", type: "IPv4", pulse_info: { count: 0, pulses: [] } }), {
+          status: 200,
+        })
+      );
+
+      const res = await queryAlienVaultOTX("8.8.8.8");
+      expect(res).toMatchObject({
+        reputation: "clean",
+        threatLevel: "low",
+        threatType: null,
+        knownBotnets: [],
+      });
+    });
+
+    it("getMaliciousIpsFromFeeds sends X-OTX-API-KEY and parses JSON IPv4 indicators", async () => {
+      process.env.ALIENVAULT_OTX_API_KEY = "test-otx-key";
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("203.0.113.1\n# comment\n", { status: 200 }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  indicators: [
+                    { type: "IPv4", indicator: "198.51.100.88" },
+                    { type: "domain", indicator: "evil.example" },
+                  ],
+                },
+              ],
+            }),
+            { status: 200 }
+          )
+        );
+
+      const ips = await getMaliciousIpsFromFeeds();
+      expect(ips).toContain("203.0.113.1");
+      expect(ips).toContain("198.51.100.88");
+      expect(ips).not.toContain("evil.example");
+      expect(fetchSpy.mock.calls[1][1]?.headers).toEqual({
+        "X-OTX-API-KEY": "test-otx-key",
+        Accept: "application/json",
+      });
     });
   });
 });

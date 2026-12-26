@@ -47,15 +47,38 @@ export async function queryAlienVaultOTX(ip: string): Promise<Partial<ThreatInte
 
     const data = await response.json();
 
-    // Parse OTX response
+    // Parse real OTX /indicators/IPv4/{ip}/general response (pulse_info, not top-level reputation)
+    const pulseInfo = data?.pulse_info ?? {};
+    const pulses: Array<Record<string, any>> = Array.isArray(pulseInfo.pulses) ? pulseInfo.pulses : [];
+    const pulseCount = Number(pulseInfo.count) || pulses.length;
+
+    const tags = Array.from(
+      new Set(
+        pulses
+          .flatMap((p) => (Array.isArray(p?.tags) ? p.tags : []))
+          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      )
+    );
+    const malwareFamilies = Array.from(
+      new Set(
+        pulses
+          .flatMap((p) => (Array.isArray(p?.malware_families) ? p.malware_families : []))
+          .map((m) => (typeof m === "string" ? m : m?.display_name || m?.id || ""))
+          .filter((m): m is string => m.trim().length > 0)
+      )
+    );
+    const adversary =
+      pulses.find((p) => typeof p?.adversary === "string" && p.adversary.trim().length > 0)?.adversary ??
+      null;
+
     const result: Partial<ThreatIntelResult> = {
       ip,
-      reputation: data.reputation === 0 ? "clean" : data.reputation > 0 ? "malicious" : "suspicious",
+      reputation: pulseCount >= 5 ? "malicious" : pulseCount >= 1 ? "suspicious" : "clean",
       threatLevel:
-        data.reputation > 3 ? "critical" : data.reputation > 1 ? "high" : data.reputation > 0 ? "medium" : "low",
-      threatType: data.type || null,
-      threatActor: data.threat_actor || null,
-      knownBotnets: data.malware || [],
+        pulseCount >= 10 ? "critical" : pulseCount >= 5 ? "high" : pulseCount >= 2 ? "medium" : "low",
+      threatType: tags.length > 0 ? tags.slice(0, 3).join(", ") : pulseCount > 0 ? `${pulseCount} OTX pulse(s)` : null,
+      threatActor: adversary,
+      knownBotnets: malwareFamilies,
       lastSeen: new Date().toISOString(),
       sources: ["AlienVault OTX"],
     };
@@ -312,29 +335,51 @@ export async function getMaliciousIpsFromFeeds(): Promise<string[]> {
     const cached = cache.get<string[]>(cacheKey);
     if (cached) return cached;
 
-    // Fetch from public threat feeds
-    const feeds = [
-      "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
-      "https://otx.alienvault.com/api/v1/pulses/subscribed?limit=50",
-    ];
-
     const ips: Set<string> = new Set();
+    const ipv4Regex = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
-    for (const feed of feeds) {
+    // 1. Plain-text compromised IPs feed
+    try {
+      const response = await fetch("https://rules.emergingthreats.net/blockrules/compromised-ips.txt", {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok) {
+        const text = await response.text();
+        for (const line of text.split("\n")) {
+          const ip = line.trim();
+          if (ip && ipv4Regex.test(ip)) {
+            ips.add(ip);
+          }
+        }
+      }
+    } catch (error) {
+      console.error("[Feeds] Error fetching EmergingThreats feed:", error);
+    }
+
+    // 2. Authenticated AlienVault OTX subscribed pulses JSON feed
+    const otxKey = process.env.ALIENVAULT_OTX_API_KEY?.trim();
+    if (otxKey) {
       try {
-        const response = await fetch(feed);
+        const response = await fetch("https://otx.alienvault.com/api/v1/pulses/subscribed?limit=20", {
+          headers: { "X-OTX-API-KEY": otxKey, Accept: "application/json" },
+          signal: AbortSignal.timeout(8000),
+        });
         if (response.ok) {
-          const text = await response.text();
-          const lines = text.split("\n");
-          lines.forEach((line) => {
-            const ip = line.trim();
-            if (ip && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) {
-              ips.add(ip);
+          const data = await response.json();
+          const pulses = Array.isArray(data?.results) ? data.results : [];
+          for (const pulse of pulses) {
+            const indicators = Array.isArray(pulse?.indicators) ? pulse.indicators : [];
+            for (const ind of indicators) {
+              if (ind?.type === "IPv4" && typeof ind.indicator === "string" && ipv4Regex.test(ind.indicator.trim())) {
+                ips.add(ind.indicator.trim());
+              }
             }
-          });
+          }
+        } else {
+          console.warn(`[Feeds] OTX pulses/subscribed returned HTTP ${response.status}`);
         }
       } catch (error) {
-        console.error(`[Feeds] Error fetching feed ${feed}:`, error);
+        console.error("[Feeds] Error fetching OTX pulses feed:", error);
       }
     }
 
