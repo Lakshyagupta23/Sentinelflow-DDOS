@@ -170,6 +170,7 @@ export function TeamManagement() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={`Delete team ${team.name}`}
                         disabled={deleteTeamMutation.isPending}
                         onClick={() => deleteTeamMutation.mutate({ teamId: team.teamId })}
                         className="text-[#e05a5a] hover:bg-[#e05a5a]/10 rounded-none"

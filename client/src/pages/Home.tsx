@@ -86,7 +86,7 @@ export default function Home() {
             {/* Left Content Column */}
             <div className="lg:col-span-5 space-y-8 text-left z-10">
               <div className="inline-block px-3 py-1 border border-[#c5a880]/20 bg-[#13151a]/50 text-[#c5a880] font-mono text-[10px] tracking-widest uppercase">
-                [ SECURE INGRESS MITIGATION DAEMON ]
+                [ API INGRESS DEFENSE PLATFORM ]
               </div>
 
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-serif text-[#e2e8f0] leading-none tracking-tight">
@@ -101,7 +101,7 @@ export default function Home() {
               <div className="flex gap-4">
                 <a href={getLoginUrl()}>
                   <Button className="bg-[#c5a880] text-[#0d0e12] hover:bg-[#b09670] font-mono text-xs uppercase tracking-widest px-8 py-4 rounded-none">
-                    Start Scrubber
+                    Open Console
                   </Button>
                 </a>
                 <a href="#specification">

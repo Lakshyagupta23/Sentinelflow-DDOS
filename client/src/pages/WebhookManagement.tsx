@@ -196,6 +196,8 @@ export function WebhookManagement() {
                       <Label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1">Target Endpoint URL</Label>
                       <Input
                         type="url"
+                        name="webhook-endpoint-url"
+                        autoComplete="off"
                         placeholder="https://yourdomain.com/webhook"
                         value={formData.url}
                         onChange={(e) => setFormData({ ...formData, url: e.target.value })}
@@ -206,6 +208,8 @@ export function WebhookManagement() {
                       <Label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1">HMAC Sign Secret (min 8 chars)</Label>
                       <Input
                         type="password"
+                        name="webhook-hmac-secret"
+                        autoComplete="new-password"
                         placeholder="Webhook authentication secret"
                         value={formData.secret}
                         onChange={(e) => setFormData({ ...formData, secret: e.target.value })}
@@ -233,11 +237,11 @@ export function WebhookManagement() {
                       <Input
                         type="number"
                         min="0"
-                        max="10"
+                        max="3"
                         value={formData.maxRetries}
                         onChange={(e) => {
                           const parsed = parseInt(e.target.value, 10);
-                          setFormData({ ...formData, maxRetries: Number.isFinite(parsed) ? parsed : 0 });
+                          setFormData({ ...formData, maxRetries: Number.isFinite(parsed) ? Math.min(3, Math.max(0, parsed)) : 0 });
                         }}
                         className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 font-mono text-xs"
                       />

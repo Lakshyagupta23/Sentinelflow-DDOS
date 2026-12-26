@@ -354,7 +354,9 @@ export default function ThreatIntelligenceDashboard() {
 
                 <div>
                   <p className="text-[9px] font-mono text-muted-foreground uppercase mb-1">Threat Actor Group</p>
-                  <p className="font-serif text-xs uppercase tracking-wider text-[#e2e8f0]">{selectedThreat.threatActor}</p>
+                  <p className="font-serif text-xs uppercase tracking-wider text-[#e2e8f0]">
+                    {selectedThreat.threatActor || "None attributed"}
+                  </p>
                 </div>
 
                 {selectedThreat.knownBotnets && selectedThreat.knownBotnets.length > 0 && (

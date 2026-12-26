@@ -1,3 +1,5 @@
+import v8 from "node:v8";
+
 /**
  * Application Metrics Collection
  * Collects and exports metrics for monitoring and alerting
@@ -145,7 +147,9 @@ export class MetricsCollector {
    */
   recordSystemMetrics(): void {
     const memUsage = process.memoryUsage();
-    this.metrics.memoryUsage = Math.round((memUsage.heapUsed / memUsage.heapTotal) * 100);
+    const heapLimit = v8.getHeapStatistics().heap_size_limit;
+    this.metrics.memoryUsage =
+      heapLimit > 0 ? Math.min(100, Math.round((memUsage.heapUsed / heapLimit) * 100)) : 0;
     this.metrics.uptime = Math.floor((Date.now() - this.startTime) / 1000);
   }
 

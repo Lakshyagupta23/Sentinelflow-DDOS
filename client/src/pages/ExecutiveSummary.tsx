@@ -257,21 +257,27 @@ ML Model Baseline: Synthetic IsolationForest (not yet evaluated on labeled produ
                   <PieChart>
                     <Pie
                       data={[
-                        { name: "Resolved", value: resolvedCount },
-                        { name: "Mitigated", value: mitigatedCount },
-                        { name: "Ongoing", value: ongoingCount },
-                      ]}
+                        { name: "Resolved", value: resolvedCount, color: "#22c55e" },
+                        { name: "Mitigated", value: mitigatedCount, color: "#eab308" },
+                        { name: "Ongoing", value: ongoingCount, color: "#ef4444" },
+                      ].filter((entry) => entry.value > 0)}
                       cx="50%"
                       cy="50%"
                       labelLine={false}
-                      label={({ name, value }) => `${name}: ${value}`}
+                      label={({ name, value }) => (value > 0 ? `${name}: ${value}` : "")}
                       outerRadius={80}
                       fill="#8884d8"
                       dataKey="value"
                     >
-                      <Cell fill="#22c55e" />
-                      <Cell fill="#eab308" />
-                      <Cell fill="#ef4444" />
+                      {[
+                        { name: "Resolved", value: resolvedCount, color: "#22c55e" },
+                        { name: "Mitigated", value: mitigatedCount, color: "#eab308" },
+                        { name: "Ongoing", value: ongoingCount, color: "#ef4444" },
+                      ]
+                        .filter((entry) => entry.value > 0)
+                        .map((entry) => (
+                          <Cell key={entry.name} fill={entry.color} />
+                        ))}
                     </Pie>
                     <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                   </PieChart>
@@ -293,10 +299,21 @@ ML Model Baseline: Synthetic IsolationForest (not yet evaluated on labeled produ
               ) : (
                 <ResponsiveContainer width="100%" height={250}>
                   <PieChart>
-                    <Pie data={severityDistribution} cx="50%" cy="50%" labelLine={false} label={({ name, value }) => `${name}: ${value}`} outerRadius={80} fill="#8884d8" dataKey="value">
-                      {COLORS.map((color, index) => (
-                        <Cell key={`cell-${index}`} fill={color} />
-                      ))}
+                    <Pie
+                      data={severityDistribution.filter((entry) => entry.value > 0)}
+                      cx="50%"
+                      cy="50%"
+                      labelLine={false}
+                      label={({ name, value }) => (value > 0 ? `${name}: ${value}` : "")}
+                      outerRadius={80}
+                      fill="#8884d8"
+                      dataKey="value"
+                    >
+                      {severityDistribution
+                        .filter((entry) => entry.value > 0)
+                        .map((entry, index) => (
+                          <Cell key={entry.name} fill={COLORS[index % COLORS.length]} />
+                        ))}
                     </Pie>
                     <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                   </PieChart>
