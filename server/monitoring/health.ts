@@ -47,6 +47,7 @@ export class HealthChecker {
    */
   getHealthStatus(): HealthStatus {
     const metricsCollector = getMetricsCollector();
+    metricsCollector.recordSystemMetrics();
     const metrics = metricsCollector.getSummary();
 
     const apiStatus = this.getApiStatus(metrics);
