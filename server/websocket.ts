@@ -54,18 +54,18 @@ class RealtimeServer {
     });
 
     this.heartbeatInterval = setInterval(() => {
-      this.wss?.clients.forEach((ws: WebSocket) => {
-        const client = Array.from(this.clients.values()).find((c) => c.ws === ws);
-        if (!client) return;
-
+      this.clients.forEach((client, id) => {
         if (!client.isAlive) {
-          ws.terminate();
-          this.clients.delete(client.id);
+          client.ws.terminate();
+          this.clients.delete(id);
           return;
         }
-
         client.isAlive = false;
-        ws.ping();
+        try {
+          client.ws.ping();
+        } catch {
+          this.clients.delete(id);
+        }
       });
     }, 30000);
     this.heartbeatInterval.unref?.();
@@ -166,6 +166,15 @@ class RealtimeServer {
     });
   }
 
+  private safeSend(ws: WebSocket, message: string) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(message);
+    } catch {
+      // Ignore send races on sockets transitioning to closed
+    }
+  }
+
   broadcastAttackUpdate(organizationId: number, attack: unknown) {
     const message = JSON.stringify({
       type: "attack_update",
@@ -176,10 +185,9 @@ class RealtimeServer {
     this.clients.forEach((client) => {
       if (
         client.organizationId === organizationId &&
-        client.subscriptions.has("attacks") &&
-        client.ws.readyState === WebSocket.OPEN
+        client.subscriptions.has("attacks")
       ) {
-        client.ws.send(message);
+        this.safeSend(client.ws, message);
       }
     });
   }
@@ -194,10 +202,9 @@ class RealtimeServer {
     this.clients.forEach((client) => {
       if (
         client.organizationId === organizationId &&
-        client.subscriptions.has("metrics") &&
-        client.ws.readyState === WebSocket.OPEN
+        client.subscriptions.has("metrics")
       ) {
-        client.ws.send(message);
+        this.safeSend(client.ws, message);
       }
     });
   }
@@ -213,10 +220,9 @@ class RealtimeServer {
       if (
         client.userId === userId &&
         client.organizationId === organizationId &&
-        client.subscriptions.has("notifications") &&
-        client.ws.readyState === WebSocket.OPEN
+        client.subscriptions.has("notifications")
       ) {
-        client.ws.send(message);
+        this.safeSend(client.ws, message);
       }
     });
   }
@@ -231,10 +237,9 @@ class RealtimeServer {
     this.clients.forEach((client) => {
       if (
         client.organizationId === organizationId &&
-        client.subscriptions.has("alerts") &&
-        client.ws.readyState === WebSocket.OPEN
+        client.subscriptions.has("alerts")
       ) {
-        client.ws.send(message);
+        this.safeSend(client.ws, message);
       }
     });
   }

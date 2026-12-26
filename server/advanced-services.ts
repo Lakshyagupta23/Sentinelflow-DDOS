@@ -58,6 +58,19 @@ export async function updateAlertRule(ruleId: string, updates: Partial<typeof al
   return { ruleId, ...updates };
 }
 
+export async function getAlertRuleById(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const result = await db
+    .select()
+    .from(alertRules)
+    .where(eq(alertRules.id, id))
+    .limit(1);
+
+  return result[0];
+}
+
 export async function deleteAlertRule(ruleId: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -86,12 +99,18 @@ export async function evaluateAlertRule(
     switch (condition.operator) {
       case "equals":
         return fieldValue === condition.value;
-      case "greater_than":
-        return fieldValue > condition.value;
-      case "less_than":
-        return fieldValue < condition.value;
+      case "greater_than": {
+        const left = Number(fieldValue);
+        const right = Number(condition.value);
+        return Number.isFinite(left) && Number.isFinite(right) && left > right;
+      }
+      case "less_than": {
+        const left = Number(fieldValue);
+        const right = Number(condition.value);
+        return Number.isFinite(left) && Number.isFinite(right) && left < right;
+      }
       case "contains":
-        return String(fieldValue).includes(String(condition.value));
+        return fieldValue != null && String(fieldValue).includes(String(condition.value));
       case "in":
         return Array.isArray(condition.value) && condition.value.includes(fieldValue);
       default:
@@ -212,34 +231,17 @@ export async function getThreatIntelligenceByIp(sourceIp: string) {
 }
 
 export async function getMaliciousIps(limit = 100) {
-  try {
-    const { getMaliciousIpsFromFeeds } = await import("./external-threat-intel");
-    const maliciousIps = await getMaliciousIpsFromFeeds();
+  const safeLimit = Math.min(Math.max(1, limit), 200);
+  const db = await getDb();
+  if (!db) return [];
 
-    // Enrich each IP with threat intelligence
-    const results = [];
-    for (const ip of maliciousIps.slice(0, limit)) {
-      try {
-        const intel = await getThreatIntelligenceByIp(ip);
-        results.push(intel);
-      } catch (error) {
-        console.error(`Error enriching IP ${ip}:`, error);
-      }
-    }
-
-    return results;
-  } catch (error) {
-    console.error("Error getting malicious IPs:", error);
-    // Fallback to database
-    const db = await getDb();
-    if (!db) throw new Error("Database not available");
-
-    return await db
-      .select()
-      .from(threatIntelligence)
-      .where(eq(threatIntelligence.reputation, "malicious"))
-      .limit(limit);
-  }
+  // Read persisted threat_intelligence rows without burning external API quotas on every page load.
+  // Users trigger live AbuseIPDB/OTX/Shodan lookups explicitly via lookup/enrich endpoints.
+  return await db
+    .select()
+    .from(threatIntelligence)
+    .orderBy(desc(threatIntelligence.lastSeen))
+    .limit(safeLimit);
 }
 
 export async function updateThreatIntelligence(threatId: string, lastSeen: Date) {
@@ -352,7 +354,15 @@ export async function markAllNotificationsAsRead(userId: number, organizationId:
 export async function enrichThreatIntelligence(sourceIp: string) {
   const { enrichThreatIntelligence: enrichFromFeeds } = await import("./external-threat-intel");
   const live = await enrichFromFeeds(sourceIp);
-  const existing = await getThreatIntelligenceByIp(sourceIp);
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existingRows = await db
+    .select()
+    .from(threatIntelligence)
+    .where(eq(threatIntelligence.sourceIp, sourceIp))
+    .limit(1);
+  const existing = existingRows[0];
 
   // Return honest "unconfigured" state without fabricating fake "clean" rows when no feed API keys exist.
   if (live.sources.length === 1 && live.sources[0] === "unconfigured") {
@@ -368,6 +378,37 @@ export async function enrichThreatIntelligence(sourceIp: string) {
         lastSeen: new Date(),
       }
     );
+  }
+
+  const now = new Date();
+  if (existing) {
+    await db
+      .update(threatIntelligence)
+      .set({
+        reputation: live.reputation,
+        threatLevel: live.threatLevel,
+        threatType: live.threatType ?? null,
+        threatActor: live.threatActor ?? null,
+        knownBotnets: live.knownBotnets as any,
+        source: live.sources.join(", "),
+        metadata: { sources: live.sources, lastChecked: live.lastSeen } as any,
+        lastSeen: now,
+        updatedAt: now,
+      })
+      .where(eq(threatIntelligence.id, existing.id));
+
+    return {
+      ...existing,
+      sourceIp: live.ip,
+      reputation: live.reputation,
+      threatLevel: live.threatLevel,
+      threatType: live.threatType ?? null,
+      threatActor: live.threatActor ?? null,
+      knownBotnets: live.knownBotnets,
+      source: live.sources.join(", "),
+      metadata: { sources: live.sources, lastChecked: live.lastSeen },
+      lastSeen: now,
+    };
   }
 
   return await createThreatIntelligence({

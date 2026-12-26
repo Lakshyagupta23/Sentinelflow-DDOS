@@ -223,6 +223,7 @@ export async function executePlaybook(
 
   const playbook = await getPlaybook(playbookId);
   if (!playbook) throw new Error("Playbook not found");
+  if (!playbook.isActive) throw new Error("Playbook is inactive");
 
   const automationResult = await db
     .select()

@@ -31,11 +31,16 @@ export default function AlertsConfig() {
       error("Please select at least one notification channel");
       return;
     }
+    const parsedThreshold = parseFloat(formData.threshold);
+    if (!Number.isFinite(parsedThreshold) || parsedThreshold < 0) {
+      error("Please enter a valid non-negative numeric threshold");
+      return;
+    }
 
     try {
       await createConfigMutation.mutateAsync({
         eventType: formData.eventType,
-        threshold: parseFloat(formData.threshold),
+        threshold: parsedThreshold,
         notificationChannels: formData.channels,
       });
       success("Alert configuration created");
@@ -43,7 +48,7 @@ export default function AlertsConfig() {
       setIsDialogOpen(false);
       configsQuery.refetch();
     } catch (err) {
-      error("Failed to create alert configuration");
+      error(err instanceof Error ? err.message : "Failed to create alert configuration");
     }
   };
 

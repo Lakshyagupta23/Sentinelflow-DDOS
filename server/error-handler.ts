@@ -60,8 +60,8 @@ export class Logger {
       this.logs.push(entry);
       this.enforceMaxLogs();
 
-      // Also log to console in development
-      if (process.env.NODE_ENV !== "production") {
+      // Also log to console in development (not during automated test runs)
+      if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
         console.log(JSON.stringify(entry));
       }
     }

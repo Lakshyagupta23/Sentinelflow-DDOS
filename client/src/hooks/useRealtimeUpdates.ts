@@ -63,14 +63,8 @@ export function useRealtimeUpdates(options: UseRealtimeUpdatesOptions = {}) {
         setConnectionStatus("connected");
         reconnectAttemptsRef.current = 0;
 
-        // Authenticate
-        ws.send(
-          JSON.stringify({
-            type: "auth",
-            userId: user.id,
-            organizationId: user.organizationId || 1,
-          })
-        );
+        // Acknowledge authenticated session (server validates HttpOnly JWT cookie)
+        ws.send(JSON.stringify({ type: "auth" }));
 
         // Subscribe to channels
         const channelsList: string[] = JSON.parse(channelsStr);

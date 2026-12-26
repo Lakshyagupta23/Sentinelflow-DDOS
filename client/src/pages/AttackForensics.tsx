@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Clock, Globe, Server, User, MapPin, TrendingUp, Download, Share2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { exportToCSV } from "@/lib/export";
 import { Spinner } from "@/components/ui/spinner";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line, ScatterChart, Scatter } from "recharts";
 
@@ -17,11 +18,26 @@ export default function AttackForensics() {
 
   const selectedAttack = attacksQuery.data?.[0];
 
-  const timelineData = attacksQuery.data?.map((attack: any) => ({
+  const timelineData = (attacksQuery.data ?? []).slice().reverse().map((attack: any) => ({
     name: new Date(attack.startTime).toLocaleTimeString(),
     duration: attack.duration ? attack.duration / 60 : 0,
     traffic: parseFloat(String(attack.peakTraffic || 0)),
-  })) || [];
+  }));
+
+  const handleExportForensics = () => {
+    if (!attacksQuery.data || attacksQuery.data.length === 0) return;
+    const rows = attacksQuery.data.map((a: any) => ({
+      attackId: a.attackId,
+      type: a.type,
+      severity: a.severity,
+      status: a.status,
+      sourceIp: a.sourceIp ?? "",
+      destinationUrl: a.destinationUrl ?? "",
+      peakTrafficGbps: a.peakTraffic ?? 0,
+      startTime: new Date(a.startTime).toISOString(),
+    }));
+    exportToCSV(rows, `attack-forensics-${new Date().toISOString().split("T")[0]}`);
+  };
 
   return (
     <DashboardLayout>
@@ -42,7 +58,7 @@ export default function AttackForensics() {
               </CardTitle>
               <CardDescription>Historical attack incidents with duration and peak traffic</CardDescription>
             </div>
-            <Button variant="outline" size="sm" className="gap-2">
+            <Button variant="outline" size="sm" className="gap-2" onClick={handleExportForensics} disabled={!attacksQuery.data?.length}>
               <Download className="w-4 h-4" />
               Export
             </Button>
@@ -64,7 +80,7 @@ export default function AttackForensics() {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                   <XAxis dataKey="name" stroke="#9ca3af" />
                   <YAxis stroke="#9ca3af" />
-                  <Tooltip contentStyle={{ backgroundColor: "#fff", border: "1px solid #e5e7eb", borderRadius: "8px" }} />
+                  <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                   <Line type="monotone" dataKey="traffic" stroke="#06b6d4" strokeWidth={2} dot={{ fill: "#06b6d4", r: 4 }} activeDot={{ r: 6 }} />
                 </LineChart>
               </ResponsiveContainer>

@@ -105,7 +105,7 @@ export default function AnalyticsDashboard() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#2a2d35" />
                     <XAxis dataKey="date" tick={{ fontSize: 10 }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                    <Tooltip />
+                    <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                     <Legend />
                     <Line type="monotone" dataKey="attacks" stroke="#e05a5a" name="Attacks" />
                     <Line type="monotone" dataKey="mitigated" stroke="#d9c06c" name="Mitigated" />
@@ -128,7 +128,7 @@ export default function AnalyticsDashboard() {
                         <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
                       ))}
                     </Pie>
-                    <Tooltip />
+                    <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
@@ -145,7 +145,7 @@ export default function AnalyticsDashboard() {
                     <CartesianGrid strokeDasharray="3 3" stroke="#2a2d35" />
                     <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
-                    <Tooltip />
+                    <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                     <Bar dataKey="count" fill="#c5a880" name="Active Rules" />
                   </BarChart>
                 </ResponsiveContainer>

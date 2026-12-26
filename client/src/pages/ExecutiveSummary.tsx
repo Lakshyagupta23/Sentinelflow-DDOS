@@ -46,9 +46,11 @@ export default function ExecutiveSummary() {
   const mitigatedCount = attacksQuery.data?.filter((a: any) => a.status === "mitigated").length || 0;
   const ongoingCount = attacksQuery.data?.filter((a: any) => a.status === "ongoing").length || 0;
 
-  const avgResolutionTime = (attacksQuery.data
-    ?.filter((a: any) => a.duration)
-    .reduce((sum: number, a: any) => sum + (a.duration || 0), 0) || 0) / (attacksQuery.data?.filter((a: any) => a.duration).length || 1) / 60;
+  const timedAttacks = attacksQuery.data?.filter((a: any) => a.duration && a.duration > 0) ?? [];
+  const avgResolutionTime =
+    timedAttacks.length > 0
+      ? timedAttacks.reduce((sum: number, a: any) => sum + Number(a.duration), 0) / timedAttacks.length / 60
+      : null;
 
   const handleExportReport = () => {
     const report = `
@@ -74,7 +76,7 @@ By Type:
 - Application-layer: ${typeDistribution[2].value}
 
 === PERFORMANCE METRICS ===
-Average Resolution Time: ${avgResolutionTime.toFixed(2)} minutes
+Average Resolution Time: ${avgResolutionTime !== null ? `${avgResolutionTime.toFixed(2)} minutes` : "N/A"}
 System Uptime: Not monitored by this deployment
 Detection Accuracy: Not measured (no ground-truth labels)
 
@@ -133,7 +135,7 @@ Detection Accuracy: Not measured (no ground-truth labels)
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-bold text-green-600">{resolvedCount}</div>
-              <p className="text-xs text-muted-foreground mt-1">{((resolvedCount / (attacksQuery.data?.length || 1)) * 100).toFixed(1)}% success rate</p>
+              <p className="text-xs text-muted-foreground mt-1">{totalAttacks > 0 ? `${((resolvedCount / totalAttacks) * 100).toFixed(1)}% success rate` : "N/A"}</p>
             </CardContent>
           </Card>
 
@@ -145,7 +147,7 @@ Detection Accuracy: Not measured (no ground-truth labels)
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold">{avgResolutionTime.toFixed(1)}m</div>
+              <div className="text-3xl font-bold">{avgResolutionTime !== null ? `${avgResolutionTime.toFixed(1)}m` : "N/A"}</div>
               <p className="text-xs text-muted-foreground mt-1">Average time to resolve</p>
             </CardContent>
           </Card>
@@ -170,7 +172,7 @@ Detection Accuracy: Not measured (no ground-truth labels)
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card className="card-elevated">
             <CardHeader>
-              <CardTitle>Attack Frequency (30 Days)</CardTitle>
+              <CardTitle>Attack Frequency (Recent 100)</CardTitle>
               <CardDescription>Daily attack incident count</CardDescription>
             </CardHeader>
             <CardContent>
@@ -225,7 +227,7 @@ Detection Accuracy: Not measured (no ground-truth labels)
                       <Cell fill="#eab308" />
                       <Cell fill="#ef4444" />
                     </Pie>
-                    <Tooltip />
+                    <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                   </PieChart>
                 </ResponsiveContainer>
               )}
@@ -250,7 +252,7 @@ Detection Accuracy: Not measured (no ground-truth labels)
                         <Cell key={`cell-${index}`} fill={color} />
                       ))}
                     </Pie>
-                    <Tooltip />
+                    <Tooltip contentStyle={{ backgroundColor: "var(--card)", border: "1px solid var(--border)", color: "var(--foreground)" }} />
                   </PieChart>
                 </ResponsiveContainer>
               )}

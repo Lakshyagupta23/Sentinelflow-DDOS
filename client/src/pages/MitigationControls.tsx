@@ -46,7 +46,7 @@ export default function MitigationControls() {
       setIsDialogOpen(false);
       rulesQuery.refetch();
     } catch (err) {
-      error("Failed to create mitigation rule");
+      error(err instanceof Error ? err.message : "Failed to create mitigation rule");
     }
   };
 
@@ -59,7 +59,7 @@ export default function MitigationControls() {
       success(`Rule ${!isActive ? "enabled" : "disabled"}`);
       rulesQuery.refetch();
     } catch (err) {
-      error("Failed to update rule");
+      error(err instanceof Error ? err.message : "Failed to update rule");
     }
   };
 

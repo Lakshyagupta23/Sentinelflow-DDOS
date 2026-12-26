@@ -87,26 +87,19 @@ export const openApiSpec = {
       },
     },
     "/trpc/attacks.list": {
-      post: {
+      get: {
         tags: ["Attacks"],
         summary: "List DDoS attacks",
-        description: "Retrieve a list of detected DDoS attacks with optional filtering",
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  organizationId: { type: "number" },
-                  severity: { type: "string", enum: ["critical", "high", "medium", "low"] },
-                  status: { type: "string", enum: ["ongoing", "mitigated", "resolved"] },
-                  limit: { type: "number", default: 50 },
-                },
-              },
-            },
+        description: "Retrieve a list of detected DDoS attacks (tRPC query via GET /api/trpc/attacks.list)",
+        parameters: [
+          {
+            name: "input",
+            in: "query",
+            required: false,
+            schema: { type: "string" },
+            description: "SuperJSON-encoded query input (e.g. {\"json\":{\"limit\":10}})",
           },
-        },
+        ],
         responses: {
           "200": {
             description: "List of attacks",
@@ -180,24 +173,19 @@ export const openApiSpec = {
       },
     },
     "/trpc/threatIntel.getByIp": {
-      post: {
+      get: {
         tags: ["Threat Intelligence"],
         summary: "Get IP reputation",
-        description: "Query threat intelligence databases for IP reputation and threat data",
-        requestBody: {
-          required: true,
-          content: {
-            "application/json": {
-              schema: {
-                type: "object",
-                properties: {
-                  sourceIp: { type: "string", description: "IP address to lookup" },
-                },
-                required: ["sourceIp"],
-              },
-            },
+        description: "Query threat intelligence databases for IP reputation and threat data (tRPC query via GET)",
+        parameters: [
+          {
+            name: "input",
+            in: "query",
+            required: true,
+            schema: { type: "string" },
+            description: "SuperJSON-encoded query input (e.g. {\"json\":{\"sourceIp\":\"8.8.8.8\"}})",
           },
-        },
+        ],
         responses: {
           "200": {
             description: "IP threat intelligence",
@@ -285,37 +273,11 @@ export const openApiSpec = {
         },
       },
     },
-    "/api/notifications/sse": {
-      get: {
-        tags: ["Notifications"],
-        summary: "Subscribe to real-time notifications (SSE)",
-        description: "Server-Sent Events endpoint for real-time attack and alert notifications",
-        responses: {
-          "200": {
-            description: "Event stream",
-            content: {
-              "text/event-stream": {
-                schema: {
-                  type: "object",
-                  properties: {
-                    type: { type: "string" },
-                    title: { type: "string" },
-                    message: { type: "string" },
-                    severity: { type: "string" },
-                    data: { type: "object" },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-    "/api/ws": {
+    "/ws": {
       get: {
         tags: ["Notifications"],
         summary: "WebSocket connection for real-time updates",
-        description: "WebSocket endpoint for low-latency real-time attack feeds and metrics",
+        description: "WebSocket endpoint (/api/ws) authenticated via HttpOnly session cookie for low-latency attack feeds, metrics, and alerts",
         responses: {
           "101": {
             description: "WebSocket upgrade",

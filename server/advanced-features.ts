@@ -127,6 +127,19 @@ export async function getPlaybooksByOrganization(organizationId: number) {
     ));
 }
 
+export async function getPlaybookByNumericId(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const result = await db
+    .select()
+    .from(playbooks)
+    .where(eq(playbooks.id, id))
+    .limit(1);
+
+  return result[0];
+}
+
 export async function getPlaybookById(playbookId: string) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
@@ -156,6 +169,7 @@ export async function executePlaybook(input: {
     .where(eq(playbooks.id, input.playbookId))
     .limit(1);
   if (!pb) throw new Error("Playbook not found");
+  if (!pb.isActive) throw new Error("Playbook is inactive");
 
   const executionId = `exec_${nanoid(12)}`;
   const startTime = new Date();

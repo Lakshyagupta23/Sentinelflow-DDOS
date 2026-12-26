@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -12,34 +14,39 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import DashboardLayout from "@/components/DashboardLayout";
 
 export function TeamManagement() {
-  const [organizationId] = useState(1);
+  const { user } = useAuth();
+  const organizationId = user?.organizationId ?? 1;
   const [showDialog, setShowDialog] = useState(false);
   const [teamName, setTeamName] = useState("");
   const [teamDescription, setTeamDescription] = useState("");
 
   const { data: teams, isLoading, refetch } = trpc.teams.list.useQuery(
     { organizationId },
-    { enabled: organizationId > 0 }
+    { enabled: Boolean(user) && organizationId > 0 }
   );
 
   const createMutation = trpc.teams.create.useMutation({
-    onSuccess: () => {
-      refetch();
+    onSuccess: (created) => {
+      void refetch();
       setShowDialog(false);
       setTeamName("");
       setTeamDescription("");
+      toast.success(`Team "${created.name}" created`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to create team");
     },
   });
 
   const handleCreate = async () => {
-    if (!teamName) {
-      alert("Team name is required");
+    if (!teamName.trim()) {
+      toast.error("Team name is required");
       return;
     }
 
     await createMutation.mutateAsync({
       organizationId,
-      name: teamName,
+      name: teamName.trim(),
       permissions: ["view_attacks", "manage_alerts", "execute_playbooks"],
     });
   };

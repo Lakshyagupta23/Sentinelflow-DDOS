@@ -1,3 +1,4 @@
+import { useAuth } from "@/_core/hooks/useAuth";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -10,9 +11,26 @@ import { exportToCSV } from "@/lib/export";
 import { useState } from "react";
 
 export default function AuditLogs() {
-  const logsQuery = trpc.auditLogs.list.useQuery({ limit: 100 });
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const logsQuery = trpc.auditLogs.list.useQuery({ limit: 100 }, { enabled: isAdmin });
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState("all");
+
+  if (!isAdmin) {
+    return (
+      <DashboardLayout>
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <Card className="w-full max-w-md rounded-none border-[#c5a880]/20 bg-[#13151a]/40">
+            <CardHeader>
+              <CardTitle className="font-serif text-[#c5a880]">Access Denied</CardTitle>
+              <CardDescription>Only administrators can view system audit logs.</CardDescription>
+            </CardHeader>
+          </Card>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   const filteredLogs = logsQuery.data?.filter((log: any) => {
     const matchesSearch = log.action.toLowerCase().includes(searchTerm.toLowerCase()) || log.resourceType.toLowerCase().includes(searchTerm.toLowerCase());
@@ -28,6 +46,9 @@ export default function AuditLogs() {
     alert_created: "badge-high",
     user_login: "badge-low",
     user_logout: "badge-low",
+    user_role_updated: "badge-high",
+    user_deleted: "badge-critical",
+    system_settings_updated: "badge-medium",
   };
 
   const handleExportLogs = () => {

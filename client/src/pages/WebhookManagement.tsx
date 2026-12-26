@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,13 +15,15 @@ import { exportToCSV, exportToJSON } from "@/lib/export";
 import DashboardLayout from "@/components/DashboardLayout";
 
 export function WebhookManagement() {
-  const [organizationId] = useState(1);
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const organizationId = user?.organizationId ?? 1;
   const { success, error } = useToast();
   const [showDialog, setShowDialog] = useState(false);
   const [formData, setFormData] = useState({
     url: "",
     secret: "",
-    events: [] as string[],
+    events: ["attack_detected", "alert_triggered"] as string[],
     maxRetries: 3,
     retryDelayMs: 1000,
     backoffMultiplier: 2,
@@ -28,39 +31,54 @@ export function WebhookManagement() {
 
   const { data: webhooks, isLoading, refetch } = trpc.webhooks.list.useQuery(
     { organizationId },
-    { enabled: organizationId > 0 }
+    { enabled: isAdmin && organizationId > 0 }
   );
 
   const registerMutation = trpc.webhooks.register.useMutation({
     onSuccess: () => {
-      refetch();
+      void refetch();
       setShowDialog(false);
       setFormData({
         url: "",
         secret: "",
-        events: [],
+        events: ["attack_detected", "alert_triggered"],
         maxRetries: 3,
         retryDelayMs: 1000,
         backoffMultiplier: 2,
       });
       success("Webhook registered successfully");
     },
-    onError: () => {
-      error("Failed to register webhook");
+    onError: (err) => {
+      error(err.message || "Failed to register webhook");
     },
   });
 
   const deleteMutation = trpc.webhooks.delete.useMutation({
     onSuccess: () => {
-      refetch();
+      void refetch();
       success("Webhook deleted successfully");
     },
-    onError: () => {
-      error("Failed to delete webhook");
+    onError: (err) => {
+      error(err.message || "Failed to delete webhook");
     },
   });
 
   const bulkActions = useBulkActions(webhooks || []);
+
+  if (!isAdmin) {
+    return (
+      <DashboardLayout>
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <Card className="w-full max-w-md rounded-none border-[#c5a880]/20 bg-[#13151a]/40">
+            <CardHeader>
+              <CardTitle className="font-serif text-[#c5a880]">Access Denied</CardTitle>
+              <CardDescription>Only administrators can manage outbound webhooks.</CardDescription>
+            </CardHeader>
+          </Card>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   const handleExportCSV = () => {
     if (!webhooks || webhooks.length === 0) {

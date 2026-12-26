@@ -78,8 +78,8 @@ export default function ThreatIntelligenceDashboard() {
     });
   };
 
-  const getReputationColor = (reputation: string) => {
-    switch (reputation.toLowerCase()) {
+  const getReputationColor = (reputation?: string | null) => {
+    switch ((reputation || "unknown").toLowerCase()) {
       case "malicious":
         return "border-[#e05a5a]/30 text-[#e05a5a] bg-[#e05a5a]/5 rounded-none font-mono text-[8px] uppercase px-1.5 py-0.5";
       case "suspicious":
@@ -91,8 +91,8 @@ export default function ThreatIntelligenceDashboard() {
     }
   };
 
-  const getThreatLevelColor = (level: string) => {
-    switch (level.toLowerCase()) {
+  const getThreatLevelColor = (level?: string | null) => {
+    switch ((level || "low").toLowerCase()) {
       case "critical":
         return "text-[#e05a5a]";
       case "high":
@@ -112,7 +112,7 @@ export default function ThreatIntelligenceDashboard() {
         {/* Header */}
         <div className="animate-fade-in-up border-l-2 border-[#c5a880] pl-4">
           <h1 className="text-3xl font-serif text-[#c5a880] uppercase tracking-wider mb-1">Threat Intelligence Feed</h1>
-          <p className="text-xs text-muted-foreground font-mono">Enrich IP telemetry metrics with global threat feeds (AlienVault, Shodan)</p>
+          <p className="text-xs text-muted-foreground font-mono">Enrich IP telemetry metrics with global threat feeds (AbuseIPDB, AlienVault OTX, Shodan)</p>
         </div>
 
         {/* IP Lookup */}
@@ -200,7 +200,7 @@ export default function ThreatIntelligenceDashboard() {
               </div>
             ) : threats.length === 0 ? (
               <p className="text-xs font-mono text-muted-foreground py-8 text-center">
-                No threat intelligence records loaded. Configure `ALIENVAULT_OTX_API_KEY`, `SHODAN_API_KEY`, or `ABUSEIPDB_API_KEY` to enrich live IPs.
+                No threat intelligence records loaded yet. Use Lookup IP above to query live feeds (AbuseIPDB, AlienVault OTX, Shodan).
               </p>
             ) : (
               <div className="space-y-3">
@@ -216,8 +216,8 @@ export default function ThreatIntelligenceDashboard() {
                           <code className="text-xs font-mono text-[#c5a880]">
                             {threat.sourceIp ?? threat.ip ?? "Unknown IP"}
                           </code>
-                          <Badge className={getReputationColor(threat.reputation || "clean")}>
-                            {threat.reputation || "clean"}
+                          <Badge className={getReputationColor(threat.source === "unconfigured" || threat.source === "unavailable" ? "unknown" : (threat.reputation || "unknown"))}>
+                            {threat.source === "unconfigured" ? "unconfigured" : threat.source === "unavailable" ? "unavailable" : (threat.reputation || "unknown")}
                           </Badge>
                           <span className={`text-[10px] font-mono font-semibold uppercase tracking-wider ${getThreatLevelColor(threat.threatLevel || "low")}`}>
                             {(threat.threatLevel || "low").toUpperCase()}
@@ -312,15 +312,15 @@ export default function ThreatIntelligenceDashboard() {
                   <div>
                     <p className="text-[9px] font-mono text-muted-foreground uppercase">Reputation Profile</p>
                     <div className="mt-0.5">
-                      <Badge className={getReputationColor(selectedThreat.reputation)}>
-                        {selectedThreat.reputation}
+                      <Badge className={getReputationColor(selectedThreat.source === "unconfigured" || selectedThreat.source === "unavailable" ? "unknown" : selectedThreat.reputation)}>
+                        {selectedThreat.source === "unconfigured" ? "unconfigured" : selectedThreat.source === "unavailable" ? "unavailable" : (selectedThreat.reputation || "unknown")}
                       </Badge>
                     </div>
                   </div>
                   <div>
                     <p className="text-[9px] font-mono text-muted-foreground uppercase">Threat Severity Level</p>
                     <span className={`font-mono text-xs font-semibold uppercase ${getThreatLevelColor(selectedThreat.threatLevel)}`}>
-                      {selectedThreat.threatLevel.toUpperCase()}
+                      {(selectedThreat.threatLevel || "unknown").toUpperCase()}
                     </span>
                   </div>
                   <div>

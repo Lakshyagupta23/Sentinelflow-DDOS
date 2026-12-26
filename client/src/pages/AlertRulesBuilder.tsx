@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,7 @@ const RULE_TEMPLATES: Array<{
   {
     name: "High Traffic Alert",
     description: "Alert when traffic exceeds 5Gbps",
-    conditions: [{ field: "trafficVolume", operator: "greater_than", value: "5000" }],
+    conditions: [{ field: "trafficVolume", operator: "greater_than", value: "5" }],
   },
   {
     name: "Critical Attack",
@@ -36,6 +37,9 @@ const RULE_TEMPLATES: Array<{
 ];
 
 export default function AlertRulesBuilder() {
+  const { user } = useAuth();
+  const organizationId = user?.organizationId ?? 1;
+  const utils = trpc.useUtils();
   const { success, error } = useToast();
   const [rules, setRules] = useState<any[]>([]);
   const [newRule, setNewRule] = useState<{
@@ -54,12 +58,15 @@ export default function AlertRulesBuilder() {
   const [selectedTemplate, setSelectedTemplate] = useState<string>("");
 
   // Fetch existing rules
-  const { data: existingRules, isLoading } = trpc.alertRules.list.useQuery({ organizationId: 1 });
+  const { data: existingRules, isLoading } = trpc.alertRules.list.useQuery(
+    { organizationId },
+    { enabled: Boolean(user) }
+  );
 
   // Create rule mutation
   const createRuleMutation = trpc.alertRules.create.useMutation({
-    onSuccess: (data) => {
-      setRules([...rules, data]);
+    onSuccess: () => {
+      void utils.alertRules.list.invalidate({ organizationId });
       success("Rule created successfully");
       setNewRule({
         name: "",
@@ -77,6 +84,7 @@ export default function AlertRulesBuilder() {
   // Delete rule mutation
   const deleteRuleMutation = trpc.alertRules.delete.useMutation({
     onSuccess: () => {
+      void utils.alertRules.list.invalidate({ organizationId });
       success("Rule deleted successfully");
     },
     onError: (err) => {
@@ -120,14 +128,14 @@ export default function AlertRulesBuilder() {
   };
 
   const handleSaveRule = () => {
-    if (!newRule.name) {
+    if (!newRule.name.trim()) {
       error("Please enter a rule name");
       return;
     }
 
     createRuleMutation.mutate({
-      organizationId: 1,
-      name: newRule.name,
+      organizationId,
+      name: newRule.name.trim(),
       description: newRule.description,
       conditions: newRule.conditions,
       logicalOperator: newRule.logicalOperator,
@@ -148,8 +156,8 @@ export default function AlertRulesBuilder() {
   };
 
   const handleDeleteRule = (ruleId: number) => {
+    if (!Number.isInteger(ruleId)) return;
     deleteRuleMutation.mutate({ id: ruleId });
-    setRules(rules.filter((r) => r.id !== ruleId));
   };
 
   if (isLoading) {

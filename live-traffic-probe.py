@@ -20,9 +20,18 @@ def get_live_adapter_bytes():
     Queries actual live network adapter received/sent bytes from the Windows host.
     """
     try:
-        cmd = 'powershell -Command "Get-NetAdapterStatistics | Where-Object { $_.ReceivedBytes -gt 0 } | Select-Object -First 1 ReceivedBytes, SentBytes | ConvertTo-Json"'
-        res = subprocess.run(cmd, capture_output=True, text=True, shell=True)
+        cmd = [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Get-NetAdapterStatistics | Where-Object { $_.ReceivedBytes -gt 0 } | Select-Object -First 1 ReceivedBytes, SentBytes | ConvertTo-Json",
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        if res.returncode != 0 or not res.stdout.strip():
+            return 0, 0
         data = json.loads(res.stdout)
+        if isinstance(data, list):
+            data = data[0] if data else {}
         return int(data.get("ReceivedBytes", 0)), int(data.get("SentBytes", 0))
     except Exception:
         return 0, 0
@@ -49,7 +58,9 @@ def run_live_probe():
         if elapsed <= 0:
             elapsed = 1.0
 
-        bytes_delta = (curr_recv - last_recv) + (curr_sent - last_sent)
+        bytes_delta = max(0, (curr_recv - last_recv) + (curr_sent - last_sent))
+        last_recv, last_sent = curr_recv, curr_sent
+        last_time = curr_time
         bits_per_sec = (bytes_delta * 8) / elapsed
         traffic_volume_gbps = round(bits_per_sec / (1024 ** 3), 4)
         if traffic_volume_gbps < 0.001:
@@ -100,9 +111,6 @@ def run_live_probe():
                 print(f"[LIVE NET] ML Service returned status: {res.status_code}")
         except requests.exceptions.ConnectionError:
             print(f"[LIVE NET] Host Bandwidth: {bits_per_sec / (1024**2):7.2f} Mbps (FastAPI ML Service is offline on port 5000)")
-
-        last_recv, last_sent = curr_recv, curr_sent
-        last_time = curr_time
 
 if __name__ == "__main__":
     run_live_probe()

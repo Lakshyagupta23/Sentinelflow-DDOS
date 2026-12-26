@@ -14,11 +14,13 @@ export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
       const url = process.env.DATABASE_URL;
-      const cleanUrl = url.split("?")[0];
+      const parsed = new URL(url);
       const useSsl = url.includes("ssl=") || url.includes("tidbcloud");
-      
+      parsed.searchParams.delete("ssl");
+      parsed.searchParams.delete("sslmode");
+
       const pool = mysql.createPool({
-        uri: cleanUrl,
+        uri: parsed.toString(),
         ssl: useSsl ? { rejectUnauthorized: true } : undefined,
         waitForConnections: true,
         connectionLimit: 10,
@@ -248,6 +250,16 @@ export async function markAlertAsRead(alertId: number) {
 }
 
 // ============ Mitigation Rules Queries ============
+
+export async function getAllMitigationRules() {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db
+    .select()
+    .from(mitigationRules)
+    .orderBy(desc(mitigationRules.createdAt));
+}
 
 export async function getActiveMitigationRules() {
   const db = await getDb();
@@ -560,7 +572,13 @@ export async function getAnalyticsSummary(days: number = 30) {
   };
 }
 
+let _publicStatusCache: { data: any; expiresAt: number } | null = null;
+
 export async function getPublicPlatformStatus() {
+  if (_publicStatusCache && Date.now() < _publicStatusCache.expiresAt) {
+    return _publicStatusCache.data;
+  }
+
   const db = await getDb();
   let dbConnected = false;
   let attackCount = 0;
@@ -597,7 +615,7 @@ export async function getPublicPlatformStatus() {
     mlStatus = "offline";
   }
 
-  return {
+  const data = {
     dbConnected,
     mlStatus,
     mlModelLoaded,
@@ -606,4 +624,6 @@ export async function getPublicPlatformStatus() {
     activeRuleCount,
     metricCount,
   };
+  _publicStatusCache = { data, expiresAt: Date.now() + 15_000 };
+  return data;
 }

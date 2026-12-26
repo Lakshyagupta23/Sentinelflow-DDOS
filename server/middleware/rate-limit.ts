@@ -35,10 +35,21 @@ export class InMemoryRateLimitStore implements RateLimitStore {
     return entry.count;
   }
 
+  async getResetTime(key: string): Promise<number | null> {
+    const entry = this.store.get(key);
+    if (!entry || Date.now() > entry.resetTime) {
+      return null;
+    }
+    return entry.resetTime;
+  }
+
   async set(key: string, value: number, windowMs: number): Promise<void> {
+    const existing = this.store.get(key);
+    const now = Date.now();
+    const resetTime = existing && now <= existing.resetTime ? existing.resetTime : now + windowMs;
     this.store.set(key, {
       count: value,
-      resetTime: Date.now() + windowMs,
+      resetTime,
     });
   }
 
@@ -81,6 +92,7 @@ export class RateLimiter {
       this.cleanupInterval = setInterval(() => {
         (this.store as InMemoryRateLimitStore).cleanup();
       }, 60000);
+      this.cleanupInterval.unref?.();
     }
   }
 
@@ -91,7 +103,9 @@ export class RateLimiter {
     const key = this.config.keyGenerator ? this.config.keyGenerator(ip, path) : `${ip}:${path}`;
 
     const current = await this.store.get(key);
-    const resetTime = Date.now() + this.config.windowMs;
+    const existingReset =
+      this.store instanceof InMemoryRateLimitStore ? await this.store.getResetTime(key) : null;
+    const resetTime = existingReset ?? Date.now() + this.config.windowMs;
 
     if (current >= this.config.maxRequests) {
       return {

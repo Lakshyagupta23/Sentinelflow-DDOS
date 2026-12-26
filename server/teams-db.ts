@@ -119,7 +119,14 @@ export async function updateTeam(
   const db = await getDb();
   if (!db) return null;
 
-  const { id, createdAt, ...updateData } = updates;
+  const {
+    id: _id,
+    teamId: _teamId,
+    organizationId: _organizationId,
+    createdBy: _createdBy,
+    createdAt: _createdAt,
+    ...updateData
+  } = updates;
 
   await db
     .update(teams)
@@ -160,6 +167,15 @@ export async function addTeamMember(
 
   const team = await getTeam(teamId);
   if (!team) return false;
+
+  const existing = await db
+    .select({ id: teamMembers.id })
+    .from(teamMembers)
+    .where(and(eq(teamMembers.teamId, team.id), eq(teamMembers.userId, userId)))
+    .limit(1);
+  if (existing.length > 0) {
+    return true;
+  }
 
   await db.insert(teamMembers).values({
     teamId: team.id,

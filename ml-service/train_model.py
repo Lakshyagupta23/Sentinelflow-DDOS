@@ -68,6 +68,7 @@ def generate_anomalous_data(n_samples=100):
     return pd.DataFrame(anomalies)
 
 def train_model():
+    np.random.seed(42)
     print("Generating training data...")
     df_normal = generate_normal_data(2000)
     df_anomalous = generate_anomalous_data(250)

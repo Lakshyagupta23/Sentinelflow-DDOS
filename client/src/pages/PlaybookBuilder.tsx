@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -12,52 +14,61 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import DashboardLayout from "@/components/DashboardLayout";
 
 export function PlaybookBuilder() {
-  const [organizationId] = useState(1);
+  const { user } = useAuth();
+  const organizationId = user?.organizationId ?? 1;
   const [showDialog, setShowDialog] = useState(false);
   const [playbookName, setPlaybookName] = useState("");
-  const [triggerType, setTriggerType] = useState("attack_detected");
-  const [selectedActions, setSelectedActions] = useState<string[]>([]);
+  const [triggerType, setTriggerType] = useState<"attack_detected" | "alert_triggered" | "threat_detected" | "manual">("attack_detected");
+  const [selectedActions, setSelectedActions] = useState<Array<"notification" | "mitigation" | "webhook" | "slack" | "pagerduty" | "splunk" | "jira" | "servicenow">>([]);
 
   const { data: playbooks, isLoading, refetch } = trpc.playbooks.list.useQuery(
     { organizationId },
-    { enabled: organizationId > 0 }
+    { enabled: Boolean(user) && organizationId > 0 }
   );
 
-  const createMutation = trpc.playbooks.create.useMutation({
-    onSuccess: () => {
-      refetch();
+  const createMutation = trpc.playbooksAutomation.create.useMutation({
+    onSuccess: (created) => {
+      void refetch();
       setShowDialog(false);
       setPlaybookName("");
       setTriggerType("attack_detected");
       setSelectedActions([]);
+      toast.success(`Playbook "${created.name}" saved with automation trigger`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to create playbook");
     },
   });
 
-  const executeMutation = trpc.playbooksAutomation.execute.useMutation();
+  const executeMutation = trpc.playbooksAutomation.execute.useMutation({
+    onSuccess: (res) => {
+      const summary = res.executionLog.map((l) => `${l.type}: ${l.status}`).join(" | ");
+      toast.success(`Executed (${res.status})${summary ? `: ${summary}` : ""}`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to execute playbook");
+    },
+  });
 
   const handleCreate = async () => {
-    if (!playbookName) {
-      alert("Playbook name is required");
+    if (!playbookName.trim()) {
+      toast.error("Playbook name is required");
       return;
     }
 
-    const steps = selectedActions.map((action, idx) => ({
-      action,
-      description: `Execute ${action} action`,
-      parameters: {
-        type: action,
-        config: {
-          message: `${action} action triggered`,
-          target: "default",
-        },
+    const actions = selectedActions.map((action, idx) => ({
+      id: `${action}_${idx + 1}`,
+      type: action,
+      config: {
+        message: `${action} action triggered`,
       },
     }));
 
     await createMutation.mutateAsync({
       organizationId,
-      name: playbookName,
-      attackType: "custom",
-      steps,
+      name: playbookName.trim(),
+      trigger: { type: triggerType },
+      actions,
     });
   };
 
@@ -72,12 +83,14 @@ export function PlaybookBuilder() {
     });
   };
 
-  const actionTypes = [
+  const actionTypes: Array<{ value: "notification" | "mitigation" | "webhook" | "slack" | "pagerduty" | "splunk" | "jira" | "servicenow"; label: string }> = [
     { value: "notification", label: "Send Notification" },
     { value: "mitigation", label: "Apply Mitigation" },
     { value: "webhook", label: "Trigger Webhook" },
     { value: "slack", label: "Send Slack Message" },
+    { value: "jira", label: "Create Jira Incident" },
     { value: "pagerduty", label: "Create PagerDuty Incident" },
+    { value: "servicenow", label: "Create ServiceNow Incident" },
     { value: "splunk", label: "Send to Splunk" },
   ];
 
@@ -124,7 +137,7 @@ export function PlaybookBuilder() {
                   </div>
                   <div>
                     <Label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider mb-1">Trigger Event</Label>
-                    <Select value={triggerType} onValueChange={setTriggerType}>
+                    <Select value={triggerType} onValueChange={(v) => setTriggerType(v as typeof triggerType)}>
                       <SelectTrigger className="rounded-none bg-[#13151a]/20 border-[#c5a880]/15 text-xs font-mono">
                         <SelectValue />
                       </SelectTrigger>

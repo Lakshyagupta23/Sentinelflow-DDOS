@@ -223,7 +223,7 @@ export const appRouter = router({
   // ============ Mitigation Controls Router ============
   mitigation: router({
     rules: protectedProcedure.query(async () => {
-      return await db.getActiveMitigationRules();
+      return await db.getAllMitigationRules();
     }),
 
     createRule: protectedProcedure
@@ -505,6 +505,11 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         requireOperator(ctx);
         const advFeatures = await import("./advanced-features");
+        const pb = await advFeatures.getPlaybookByNumericId(input.playbookId);
+        if (!pb) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, pb.organizationId);
         return await advFeatures.executePlaybook({
           playbookId: input.playbookId,
           attackId: input.attackId,
@@ -514,8 +519,13 @@ export const appRouter = router({
 
     history: protectedProcedure
       .input(z.object({ playbookId: z.number(), limit: z.number().default(10) }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
         const advFeatures = await import("./advanced-features");
+        const pb = await advFeatures.getPlaybookByNumericId(input.playbookId);
+        if (!pb) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, pb.organizationId);
         return await advFeatures.getPlaybookExecutionHistory(input.playbookId, input.limit);
       }),
   }),
@@ -605,6 +615,11 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         requireAlertsWrite(ctx);
         const advServices = await import("./advanced-services");
+        const existing = await advServices.getAlertRuleById(input.id);
+        if (!existing) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Alert rule not found" });
+        }
+        await assertOrgAccess(ctx, existing.organizationId);
         return await advServices.deleteAlertRule(input.id.toString());
       }),
   }),
@@ -731,6 +746,40 @@ export const appRouter = router({
 
   // ============ Playbook Automation Router ============
   playbooksAutomation: router({
+    create: protectedProcedure
+      .input(z.object({
+        organizationId: z.number().int().positive(),
+        name: z.string().min(1).max(255),
+        description: z.string().optional(),
+        trigger: z.object({
+          type: z.enum(["attack_detected", "alert_triggered", "threat_detected", "manual"]),
+          conditions: z.array(z.object({
+            field: z.string(),
+            operator: z.string(),
+            value: z.any(),
+          })).optional(),
+        }),
+        actions: z.array(z.object({
+          id: z.string().min(1),
+          type: z.enum(["notification", "mitigation", "webhook", "slack", "pagerduty", "splunk", "jira", "servicenow"]),
+          config: z.record(z.string(), z.any()),
+          condition: z.string().optional(),
+        })),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        requireOperator(ctx);
+        await assertOrgAccess(ctx, input.organizationId);
+        const playbookDb = await import("./playbook-engine-db");
+        return await playbookDb.createPlaybook(
+          input.organizationId,
+          input.name,
+          input.trigger,
+          input.actions,
+          ctx.user.id,
+          input.description
+        );
+      }),
+
     execute: protectedProcedure
       .input(z.object({
         playbookId: z.string(),
@@ -740,6 +789,11 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         requireOperator(ctx);
         const playbookDb = await import("./playbook-engine-db");
+        const pb = await playbookDb.getPlaybook(input.playbookId);
+        if (!pb) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, pb.organizationId);
         return await playbookDb.executePlaybook(
           input.playbookId,
           input.triggeredBy,
@@ -750,14 +804,25 @@ export const appRouter = router({
 
     getExecution: protectedProcedure
       .input(z.object({ executionId: z.string() }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
         const playbookDb = await import("./playbook-engine-db");
-        return await playbookDb.getExecution(input.executionId);
+        const exec = await playbookDb.getExecution(input.executionId);
+        if (!exec) return null;
+        const advFeatures = await import("./advanced-features");
+        const pb = await advFeatures.getPlaybookByNumericId(exec.playbookId);
+        if (pb) await assertOrgAccess(ctx, pb.organizationId);
+        return exec;
       }),
 
     history: protectedProcedure
       .input(z.object({ playbookId: z.number(), limit: z.number().min(1).max(100).default(20) }))
-      .query(async ({ input }) => {
+      .query(async ({ input, ctx }) => {
+        const advFeatures = await import("./advanced-features");
+        const pb = await advFeatures.getPlaybookByNumericId(input.playbookId);
+        if (!pb) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Playbook not found" });
+        }
+        await assertOrgAccess(ctx, pb.organizationId);
         const playbookDb = await import("./playbook-engine-db");
         return await playbookDb.listExecutions(input.playbookId, input.limit);
       }),
