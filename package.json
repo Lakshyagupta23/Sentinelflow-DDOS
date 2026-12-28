@@ -3,6 +3,14 @@
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://sentinelflow-web-server.onrender.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakshyagupta23/Sentinelflow-DDOS.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Lakshyagupta23/Sentinelflow-DDOS/issues"
+  },
   "scripts": {
     "dev": "tsx watch server/_core/index.ts",
     "ml:dev": "cd ml-service && .venv\\Scripts\\python ml_service.py",

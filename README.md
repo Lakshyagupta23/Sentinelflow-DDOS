@@ -1,5 +1,10 @@
 # SentinelFlow (Sentinel AI)
 
+[![CI](https://github.com/Lakshyagupta23/Sentinelflow-DDOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Lakshyagupta23/Sentinelflow-DDOS/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-c5a880.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Lakshyagupta23/Sentinelflow-DDOS)](https://github.com/Lakshyagupta23/Sentinelflow-DDOS/releases)
+[![Live Demo](https://img.shields.io/badge/Live-Render-46E3B7.svg)](https://sentinelflow-web-server.onrender.com)
+
 SentinelFlow is a full-stack DDoS Detection and Mitigation Platform built with a drafting-board technical UI (`#c5a880` accent palette, dark/light theme support). It pairs a React 19 + TypeScript SOC console with an Express/tRPC v11 backend, TiDB Cloud / MySQL persistence via Drizzle ORM, a Python FastAPI Isolation Forest service (single-pass NumPy inference), and real external integrations that honestly report unconfigured providers without simulating results.
 
 - **Live Web Server:** [https://sentinelflow-web-server.onrender.com](https://sentinelflow-web-server.onrender.com)
@@ -65,6 +70,14 @@ See `.env.example` for the full list: `DATABASE_URL`, `JWT_SECRET`, `APP_BASE_UR
 - The ML model is currently trained on a deterministic **synthetic baseline** (`dataset_source: "synthetic_baseline"` in `/model-info`) and has not yet been trained or benchmarked on labeled real-world packet traces (e.g., CIC-DDoS2019).
 - In-memory rate limits, `MetricsCollector`, and WebSocket registries live inside a single Node.js instance.
 - Render free-tier web services sleep when idle (~30-60s cold start).
+
+## Community & Documentation
+
+- **License:** [MIT License](LICENSE)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **Code of Conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Major Project Report:** [docs/Sentinel_AI_Major_Project_Report_2026-27.pdf](docs/Sentinel_AI_Major_Project_Report_2026-27.pdf)
 
 ---
 *Created by [Lakshya Gupta](https://github.com/Lakshyagupta23) & Sthal Pathak (IPEC Project ID: `23PJ-CSE-AIML-25`).*

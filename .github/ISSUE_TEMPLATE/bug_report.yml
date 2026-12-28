@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a reproducible bug in SentinelFlow (web server, UI, database, or ML service)
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please never paste API keys, tokens, webhook URLs, or `.env` secrets.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Frontend UI (client/)
+        - Backend API / tRPC / WebSockets (server/)
+        - Database / Migrations (drizzle/)
+        - Python ML Service (ml-service/)
+        - Telemetry Probe / Deployment
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and the expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Navigate to ...
+        2. Run or click ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots (Secrets Redacted)
+      render: text
